@@ -1,0 +1,51 @@
+plugins {
+    id 'application'
+}
+
+repositories { mavenCentral() }
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+application { mainClass = 'desktopdefense.Main' }
+
+distributions.main.contents {
+    from('README.md', 'play.bat')
+    filesMatching('Play.command') { permissions { unix('rwxr-xr-x') } }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 21
+}
+
+dependencies {
+    implementation('com.google.code.gson:gson:2.11.0') { transitive = false }
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+    useJUnitPlatform { excludeTags 'desktop' }
+    systemProperty 'java.awt.headless', 'true'
+}
+
+tasks.register('desktopTest', Test) {
+    description = 'Exercise the packaged game and native icon chooser on a graphical desktop.'
+    group = 'verification'
+    dependsOn jar, testClasses
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = files(tasks.jar.archiveFile, sourceSets.test.output, configurations.testRuntimeClasspath - configurations.runtimeClasspath)
+    useJUnitPlatform { includeTags 'desktop' }
+    systemProperty 'java.awt.headless', 'false'
+}
+
+jar {
+    archiveFileName = 'DesktopDefense.jar'
+    manifest { attributes 'Main-Class': application.mainClass.get() }
+    from({ configurations.runtimeClasspath.collect { zipTree(it) } }) {
+        include 'com/google/gson/**', 'META-INF/LICENSE*'
+    }
+}

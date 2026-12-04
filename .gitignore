@@ -1,0 +1,10 @@
+.gradle/
+build/
+out/
+.idea/
+*.iml
+*.class
+*.log
+*.tmp
+local-data/
+.DS_Store
