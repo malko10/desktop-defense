@@ -51,40 +51,107 @@ final class FinalBossArt {
         }
         if (b.warning() == null) return;
         int sx = (int)b.originX(), sy = (int)b.originY(), tx = (int)b.targetX(), ty = (int)b.targetY();
-        Color c = b.windup() > .70 ? IVORY : ICE;
+        double charge = b.windup();
+        Color c = charge > .77 ? IVORY : RED;
+        String action = switch (b.warning()) {
+            case LASER -> "프리즘 빔";
+            case SHOCKWAVE -> "충격파";
+            case FREEZE -> "빙결 지대";
+            case ZOOM -> "화면 압축";
+            case ICE -> "얼음 결정";
+            case WINDOW -> "창 투척";
+            case CODE -> "코드 난사";
+            case TERMINAL -> "터미널";
+            case POPUPS -> "팝업 소환";
+            case MISSILE -> "미사일";
+        };
+        castBar(g, e, charge, action, c);
         switch (b.warning()) {
-            case SHOCKWAVE -> groundWarning(g, sx, FinalBoss.SHOCK_RADIUS, 18, c);
-            case FREEZE -> groundWarning(g, tx, FinalBoss.FROST_RADIUS, 9, c);
-            case ZOOM -> groundWarning(g, tx, FinalBoss.ZOOM_RADIUS, 50, PURPLE);
+            case SHOCKWAVE -> groundWarning(g, sx, FinalBoss.SHOCK_RADIUS, 18, charge, c);
+            case FREEZE -> groundWarning(g, tx, FinalBoss.FROST_RADIUS, 10, charge, ICE);
+            case ZOOM -> groundWarning(g, tx, FinalBoss.ZOOM_RADIUS, 50, charge, PURPLE);
             case TERMINAL, POPUPS -> {
-                int reach = (int)(14 + 12 * b.windup());
-                g.setColor(c);
-                g.drawRect(sx - reach, sy - reach, 2 * reach, 2 * reach);
+                int reach = (int)(e.size() * .6 + 10 * (1 - charge));
+                brackets(g, sx, sy, reach, c);
             }
             default -> {
                 double spread = b.spread(b.warning());
-                if (spread > 0) for (int side : new int[]{-1, 1}) {
+                if (spread > 0) for (int side = -1; side <= 1; side += 2) {
                     var tip = b.aim(side * spread);
-                    for (int i = 1; i <= 12; i++) {
-                        double t = i / 12.0;
-                        rect(g, (int)(sx + (tip.x - sx) * t), (int)(sy + (tip.y - sy) * t), 2, 1, c);
-                    }
+                    aimLine(g, sx, sy, (int)tip.x, (int)tip.y, charge, c, 13);
                 }
-                for (int i = 1; i <= 24; i++) {
-                    double t = i / 24.0;
-                    rect(g, (int)(sx + (tx - sx) * t), (int)(sy + (ty - sy) * t), 3, 1, c);
-                }
-                g.setColor(c);
-                g.drawRect(tx - 4, ty - 4, 8, 8);
+                aimLine(g, sx, sy, tx, ty, charge, c, 8);
             }
         }
     }
 
-    private static void groundWarning(Graphics2D g, int cx, int radius, int height, Color c) {
+    static void folderWarning(Graphics2D g, Game.Enemy e) {
+        double charge = e.shockCharge();
+        Color c = charge < .77 ? GOLD : IVORY;
+        castBar(g, e, charge, "충격파", c);
+        groundWarning(g, (int)e.x(), Game.SHOCK_RANGE, 22, charge, c);
+    }
+
+    // Only the corners overlay the player. The centre remains clear during the entire windup.
+    static void target(Graphics2D g, FinalBoss boss) {
+        if (boss.warning() == null) return;
+        switch (boss.warning()) {
+            case LASER, ICE, WINDOW, CODE, MISSILE -> {
+                int radius = 9 + (int)(12 * (1 - boss.windup()));
+                brackets(g, (int)boss.targetX(), (int)boss.targetY(), radius, boss.windup() > .77 ? IVORY : RED);
+            }
+            default -> { }
+        }
+    }
+
+    private static void castBar(Graphics2D g, Game.Enemy e, double charge, String name, Color c) {
+        int x = Math.clamp((int)e.x() - 38, 2, WIDTH - 78), y = (int)e.footY() - e.size() - 48;
+        rect(g, x, y, 76, 22, EDGE);
+        rect(g, x + 1, y + 1, 2, 20, c);
+        g.setFont(BODY.deriveFont(12f));
+        label(g, name, x + (76 - g.getFontMetrics().stringWidth(name)) / 2, y + 14, 12, c);
+        rect(g, x + 5, y + 17, 67, 3, LIGHT);
+        rect(g, x + 5, y + 17, (int)(67 * charge), 3, c);
+    }
+
+    private static void aimLine(Graphics2D g, int sx, int sy, int tx, int ty, double t, Color c, int gap) {
+        int segments = Math.max(1, (int)Math.hypot(tx - sx, ty - sy) / gap);
+        for (int i = 0; i < segments; i++) {
+            double fraction = (i + (t * 4) % 1) / segments;
+            int x = (int)(sx + (tx - sx) * fraction), y = (int)(sy + (ty - sy) * fraction);
+            rect(g, x - 2, y - 1, 5, 4, EDGE);
+            rect(g, x - 1, y, 3, 2, fraction < t ? IVORY : c);
+        }
+    }
+
+    private static void brackets(Graphics2D g, int x, int y, int radius, Color c) {
+        for (int dx = -1; dx <= 1; dx += 2) for (int dy = -1; dy <= 1; dy += 2) {
+            int px = x + radius * dx, py = y + radius * dy;
+            int left = px - (dx > 0 ? 5 : 0), top = py - (dy > 0 ? 5 : 0);
+            rect(g, left - 1, py - 1, 9, 4, EDGE);
+            rect(g, px - 1, top - 1, 4, 9, EDGE);
+            rect(g, left, py, 7, 2, c);
+            rect(g, px, top, 2, 7, c);
+        }
+    }
+
+    private static void groundWarning(Graphics2D g, int cx, int radius, int height, double t, Color c) {
         int y = GROUND - height;
-        rect(g, cx - radius, y, 2, height, c);
-        rect(g, cx + radius - 2, y, 2, height, c);
-        for (int x = cx - radius; x < cx + radius; x += 9) rect(g, x, y, 4, 2, c);
+        rect(g, cx - radius, y, radius * 2, height, new Color(221, 74, 84, 48 + (int)(t * 54)));
+        rect(g, cx - radius, GROUND - 4, 2 * radius, 4, EDGE);
+        int fill = (int)(radius * t);
+        rect(g, cx - fill, GROUND - 3, fill * 2, 2, c);
+        for (int x = cx - radius; x < cx + radius - 5; x += 9) {
+            rect(g, x, y - 1, 6, 3, EDGE);
+            rect(g, x + 1, y, 4, 1, c);
+        }
+        for (int dir = -1; dir <= 1; dir += 2) {
+            int x = cx + dir * radius;
+            rect(g, x - 2, y - 3, 5, height + 3, EDGE);
+            rect(g, x - 1, y - 2, 3, height, c);
+            int arrow = y - 8 - (int)(4 * Math.sin(t * Math.PI * 4));
+            for (int j = 0; j < 3; j++) rect(g, x - 4 + j * 2, arrow + 2 * j, 9 - 4 * j, 2, c);
+        }
     }
 
     static void shot(Graphics2D g, EnemyShot shot) {

@@ -27,17 +27,20 @@ final class BossBanner {
         rect(g, x + 8, y, w - 16, 2, SHINE);
         rect(g, x + 9, y + 3, w - 18, 13, TROUGH);
         int inner = w - 22, fill = (int)Math.ceil(inner * Math.clamp((double)e.health() / e.maxHealth(), 0, 1));
+        rect(g, x + 11, y + 5, (int)Math.ceil(inner * e.trailingHealth() / e.maxHealth()), 9, SHINE);
         rect(g, x + 11, y + 5, fill, 9, BLOOD);
         rect(g, x + 11, y + 5, fill, 3, RUBY);
         rect(g, x + 11, y + 5, fill, 1, new Color(0xffa081));
-        if (e.finalBoss() != null) for (int i = 1; i < 3; i++)
-            rect(g, x + 11 + inner * i / 3, y + 4, 2, 12, TROUGH);
+        int phases = e.finalBoss() == null ? 2 : 3;
+        for (int i = 1; i < phases; i++)
+            rect(g, x + 11 + inner * i / phases, y + 4, 2, 12, TROUGH);
         for (int end : new int[]{x + 3,x + w - 7}) {
             rect(g, end, y - 5, 4, 28, BRASS);
             rect(g, end + 1, y - 6, 2, 7, SHINE);
             rect(g, end + 1, y + 8, 2, 4, accent);
         }
-        String name = e.bossName() + (e.finalBoss() == null ? "" : "   " + e.finalBoss().phase() + " / 3");
+        int phase = e.finalBoss() != null ? e.finalBoss().phase() : e.health() * 2L <= e.maxHealth() ? 2 : 1;
+        String name = e.bossName() + "    " + phase + " / " + phases + "    " + (int)Math.ceil(100.0 * e.health() / e.maxHealth()) + "%";
         g.setFont(BODY.deriveFont(14f));
         int plaque = g.getFontMetrics().stringWidth(name) + 46, px = cx - plaque / 2;
         plate(g, px, y - 23, plaque, 24, PANEL, accent);
@@ -46,7 +49,7 @@ final class BossBanner {
         label(g, name, px + 30, y - 6, 14, TEXT);
         if (e.finalBoss() != null && e.finalBoss().armored()) {
             rect(g, cx - 66, y + 20, 132, 17, EDGE);
-            label(g, "업데이트 중... 99%", cx - 55, y + 33, 12, GOLD);
+            label(g, "방어 중 · 피해 절반", cx - 52, y + 33, 12, GOLD);
         }
     }
 

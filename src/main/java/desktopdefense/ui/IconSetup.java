@@ -27,33 +27,44 @@ final class IconSetup extends JDialog {
         super(owner, "아이콘 폴더 설정", true);
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         var panel = new JPanel(new GridBagLayout());
-        panel.setBorder(BorderFactory.createEmptyBorder(16, 16, 14, 16));
+        DialogStyle.panel(panel);
         var c = new GridBagConstraints();
         c.anchor = GridBagConstraints.WEST;
         c.fill = GridBagConstraints.HORIZONTAL;
         c.insets = new Insets(3, 4, 3, 4);
         c.gridy = 0; c.gridwidth = 3;
-        panel.add(new JLabel("몸통으로 사용할 파일 아이콘의 위치를 선택하세요."), c);
+        panel.add(DialogStyle.heading("파일 몬스터로 등장할 아이콘을 고르세요"), c);
         c.gridy++;
-        panel.add(new JLabel("바탕화면 항목은 모두 사용하고, 다른 폴더는 최대 32개까지 사용합니다."), c);
+        var hint = new JLabel("바탕화면은 전체, 다른 폴더는 각각 최대 32개입니다. 파일은 변경하지 않습니다.");
+        hint.setForeground(DialogStyle.MUTED);
+        panel.add(hint, c);
         desktopPath.setEditable(false);
         downloadsPath.setEditable(false);
+        for (var field : List.of(desktopPath, downloadsPath, custom)) DialogStyle.field(field);
+        for (var check : List.of(desktop, downloads)) {
+            check.setOpaque(false);
+            check.setForeground(DialogStyle.TEXT);
+        }
         desktopPath.setColumns(24);
         c.gridwidth = 1;
         addRow(panel, c, desktop, desktopPath);
         addRow(panel, c, downloads, downloadsPath);
         var customLabel = new JLabel("추가 폴더 (P)");
+        customLabel.setForeground(DialogStyle.TEXT);
         customLabel.setDisplayedMnemonic(KeyEvent.VK_P);
         customLabel.setLabelFor(custom);
         addRow(panel, c, customLabel, custom);
         c.gridx = 2; c.weightx = 0;
         panel.add(browse, c);
         c.gridy++; c.gridx = 0; c.gridwidth = 3;
+        status.setForeground(DialogStyle.GOLD);
         panel.add(status, c);
 
         var buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        buttons.setOpaque(false);
         var cancel = new JButton("취소");
         var skip = new JButton("기본 아이콘 사용");
+        for (var button : List.of(cancel, skip, browse, apply)) DialogStyle.button(button, button == apply);
         buttons.add(cancel); buttons.add(skip); buttons.add(apply);
         c.gridy++;
         panel.add(buttons, c);

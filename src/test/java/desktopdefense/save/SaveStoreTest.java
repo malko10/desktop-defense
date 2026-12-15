@@ -20,11 +20,13 @@ class SaveStoreTest {
         var file = dir.resolve("save.json");
         var json = com.google.gson.JsonParser.parseString(Files.readString(file)).getAsJsonObject();
         json.remove("muted");
+        json.remove("music");
         Files.writeString(file, json.toString());
         assertEquals(original, store.load());
-        store.write(new SaveData(VERSION, original.config(), original.sources(), original.run(), true));
+        store.write(new SaveData(VERSION, original.config(), original.sources(), original.run(), true, true));
         var restored = new SaveStore(dir).load();
         assertTrue(restored.muted());
+        assertTrue(restored.music());
         assertEquals(original.run(), restored.run());
     }
 

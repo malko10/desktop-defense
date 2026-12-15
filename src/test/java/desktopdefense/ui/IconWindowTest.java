@@ -33,11 +33,15 @@ class IconWindowTest extends DesktopWindowFixture {
         JFrame first = openGame();
         try {
             var view = edt(() -> (GameView)first.getContentPane());
-            edt(() -> { click(view, GameRenderer.SOUND); return null; });
+            edt(() -> {
+                click(view, GameRenderer.MUSIC);
+                click(view, GameRenderer.SOUND);
+                return null;
+            });
             await(() -> {
                 try {
                     var settings = new SaveStore(saves).load();
-                    return settings != null && settings.muted() ? true : null;
+                    return settings != null && settings.muted() && settings.music() ? true : null;
                 } catch (java.io.IOException e) { throw new AssertionError(e); }
             });
         } finally { edt(() -> { first.dispose(); return null; }); }
@@ -46,6 +50,9 @@ class IconWindowTest extends DesktopWindowFixture {
             var view = edt(() -> (GameView)second.getContentPane());
             edt(() -> { view.getActionForKeyStroke(KeyStroke.getKeyStroke("released M")).actionPerformed(null); return null; });
             assertFalse(new SaveStore(saves).load().muted());
+            assertTrue(new SaveStore(saves).load().music());
+            edt(() -> { shortcut(view, "N"); return null; });
+            assertFalse(new SaveStore(saves).load().music());
         } finally { edt(() -> { second.dispose(); return null; }); }
     }
     @Test void pOpensTestToolsAndReturnsToTheSameCampaignShop() throws Exception {
@@ -82,6 +89,34 @@ class IconWindowTest extends DesktopWindowFixture {
                 .map(JButton.class::cast).findFirst().orElseThrow();
     }
 
+    @Test void quickTrialAndMixedGroupNeverReplaceSavedCampaign() throws Exception {
+        var store = new SaveStore(saves);
+        var saved = new SaveData(SaveData.VERSION, GameConfig.load(), null,
+                new SaveData.Checkpoint(Hero.IAN, SaveData.Boundary.WAVE_START, 2, 35, 0, 100, 100,
+                        5, 5, 12, java.util.Map.of(), null, 0), true, false);
+        store.write(saved);
+        JFrame frame = openGame();
+        try {
+            var view = edt(() -> (GameView)frame.getContentPane());
+            var tools = openTestPanel(view);
+            edt(() -> {
+                toolButton(tools, "화염검  ·  고대화염검").doClick();
+                assertTrue(tree(tools).anyMatch(c -> c instanceof JLabel l && l.getText().contains("화염검 3단계")));
+                toolButton(tools, "혼합 무리").doClick();
+                return null;
+            });
+            edt(() -> { shortcut(view, "N"); return null; });
+            var again = openTestPanel(view);
+            edt(() -> {
+                assertTrue(tree(again).anyMatch(c -> c instanceof JLabel l && l.getText().contains("남은 적 4")));
+                toolButton(again, "일반 플레이로 복귀").doClick();
+                return null;
+            });
+            edt(() -> null);
+            assertEquals(saved, store.load());
+        } finally { edt(() -> { frame.dispose(); return null; }); }
+    }
+
     private static DeveloperTools openTestPanel(GameView view) throws Exception {
         SwingUtilities.invokeLater(() -> view.getActionForKeyStroke(KeyStroke.getKeyStroke("released P")).actionPerformed(null));
         return await(() -> Arrays.stream(Window.getWindows()).filter(w -> w instanceof DeveloperTools && w.isShowing())
@@ -96,7 +131,8 @@ class IconWindowTest extends DesktopWindowFixture {
         try {
             var view = edt(() -> (GameView)frame.getContentPane());
             edt(() -> { click(view, GameRenderer.CONTINUE); return null; });
-            var chip = new Rectangle(521, 495, 38, 38);
+            // The dock is now above the combat lane, leaving the hero visible at centre.
+            var chip = new Rectangle(520, 351, 40, 52);
             await(() -> Arrays.stream(regionPixels(view, chip)).anyMatch(rgb -> rgb == 0xff91e7cc) ? true : null);
             edt(() -> {
                 view.getActionForKeyStroke(KeyStroke.getKeyStroke("pressed K")).actionPerformed(null);
@@ -305,6 +341,59 @@ class IconWindowTest extends DesktopWindowFixture {
             assertEquals(6, next.wave());
             assertEquals(SkillPath.ROCKET, next.path());
         } finally { edt(() -> { frame.dispose(); return null; }); }
+    }
+
+    @Test void shopKeysSelectOnePathAndKeepOnlyPaidPurchasesAfterRelaunch() throws Exception {
+        var saved = new SaveData.Checkpoint(Hero.LUA, SaveData.Boundary.SHOP, 7, 70, 50, 100, 100, 12, 12, 30,
+                java.util.Map.of(), null, 0);
+        var store = new SaveStore(saves);
+        store.write(new SaveData(SaveData.VERSION, GameConfig.load(),
+                new SaveData.Sources(java.util.List.of(), java.util.List.of()), saved));
+        JFrame frame = openGame();
+        try {
+            var view = edt(() -> (GameView)frame.getContentPane());
+            edt(() -> { click(view, GameRenderer.CONTINUE); return null; });
+            edt(() -> {
+                assertTrue(view.skillsVisible());
+                shortcut(view, "2");
+                shortcut(view, "1"); // Cannot spend the other point on the excluded path.
+                assertEquals(1, store.load().run().skillRank());
+                shortcut(view, "2");
+                shortcut(view, "V");
+                assertFalse(view.skillsVisible());
+                shortcut(view, "7");
+                shortcut(view, "7"); // Second magazine is unaffordable.
+                shortcut(view, "3");
+                return null;
+            });
+            var bought = store.load().run();
+            assertEquals(SkillPath.ROCKET, bought.path());
+            assertEquals(2, bought.skillRank());
+            assertEquals(1, bought.level(Upgrade.MAGAZINE));
+            assertEquals(1, bought.level(Upgrade.SHOT));
+            assertEquals(0, bought.coins());
+        } finally { edt(() -> { frame.dispose(); return null; }); }
+
+        JFrame reopened = openGame();
+        try {
+            var view = edt(() -> (GameView)reopened.getContentPane());
+            edt(() -> { click(view, GameRenderer.CONTINUE); return null; });
+            edt(() -> {
+                assertFalse(view.skillsVisible());
+                click(view, ShopScreen.NEXT);
+                return null;
+            });
+            edt(() -> null);
+            var next = store.load().run();
+            assertEquals(8, next.wave());
+            assertEquals(2, next.skillRank());
+            assertEquals(1, next.level(Upgrade.MAGAZINE));
+            assertEquals(1, next.level(Upgrade.SHOT));
+        } finally { edt(() -> { reopened.dispose(); return null; }); }
+    }
+
+    private static void shortcut(GameView view, String key) {
+        view.getActionForKeyStroke(KeyStroke.getKeyStroke("released " + key)).actionPerformed(null);
     }
 
     @Test void newGameRequiresConfirmationBeforeReplacingSavedProgress() throws Exception {

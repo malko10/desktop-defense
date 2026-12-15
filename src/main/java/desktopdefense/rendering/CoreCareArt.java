@@ -12,6 +12,47 @@ final class CoreCareArt {
     static final Color HEALTH = new Color(0x53db79);
     private static final Color GLEAM = new Color(0xbdffad), WELL = new Color(0x142927),
             SURFACE = new Color(0x20383b), RIM = new Color(0x477467), KEY = new Color(0x345451);
+    private static final Color TEAL = new Color(0x3eada7), CORAL = new Color(0xff705d);
+
+    static void beacon(Graphics2D g, Game game) {
+        int x = CORE_X, base = GROUND - 14;
+        double health = game.coreHealth() / (double)game.coreMax();
+        boolean critical = health <= .30;
+        double time = game.effectTime();
+        double pulse = .5 + .5 * Math.sin(time * (critical ? 6 : 2.5));
+        int y = GROUND - 49 + (int)Math.round(3 * Math.sin(time * 2));
+        Color energy = critical ? CORAL : MINT;
+        int glow = 29 + (int)(pulse * 4);
+        g.setColor(new Color(energy.getRed(), energy.getGreen(), energy.getBlue(), 32));
+        g.fillOval(x - glow, y - glow, glow * 2, glow * 2);
+        g.setColor(new Color(energy.getRed(), energy.getGreen(), energy.getBlue(), 115));
+        int angle = (int)(time * 26) % 360;
+        for (int quarter = 0; quarter < 4; quarter++)
+            g.drawArc(x - 31, y - 31, 62, 62, angle + quarter * 90, 59);
+        for (int side = -1; side <= 1; side += 2) {
+            int px = x + side * (28 + (int)(pulse * 3));
+            rect(g, px - 2, y - 2, 5, 5, EDGE);
+            rect(g, px - 1, y - 1, 3, 3, energy);
+            rect(g, x + side * 12, base - 11, 2, 11, critical ? CORAL : TEAL);
+        }
+        rect(g, x - 33, base + 5, 66, 9, EDGE);
+        rect(g, x - 26, base, 52, 10, EDGE);
+        rect(g, x - 23, base + 2, 46, 3, LIGHT);
+        rect(g, x - 15, base + 2, 30, 2, energy);
+        for (int i = -3; i <= 3; i++)
+            rect(g, x + i * 8 - 2, base + 8, 5, 2, i == (int)(time * 6) % 7 - 3 ? TEXT : energy);
+        g.drawImage(Sprites.CORE, x - 21, y - 22, 42, 44, null);
+        if (critical) {
+            rect(g, x - 6, y - 8, 11, 16, EDGE);
+            rect(g, x - 2, y - 6, 3, 7, energy);
+            rect(g, x - 2, y + 3, 3, 3, energy);
+        }
+        if (health < 1) {
+            rect(g, x - 27, GROUND - 82, 54, 7, EDGE);
+            rect(g, x - 25, GROUND - 80, 50, 3, LIGHT);
+            rect(g, x - 25, GROUND - 80, (int)Math.ceil(50 * health), 3, health <= .5 && !critical ? GOLD : energy);
+        }
+    }
 
     static void prompt(Graphics2D g, Game game) {
         if (!game.ticking() || game.mode() == Game.Mode.SHOP) return;
@@ -44,6 +85,7 @@ final class CoreCareArt {
         } else {
             key(g, x + 7, y + 6, "B");
             label(g, "상점", x + 29, y + 20, 11, TEXT);
+            if (game.skillPoints() > 0) rect(g, x + 52, y + 7, 4, 4, GOLD);
             rect(g, x + 60, y + 8, 1, 15, RIM);
             key(g, x + 68, y + 6, "S");
             label(g, "길게 회복", x + 90, y + 20, 11, GLEAM);

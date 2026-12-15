@@ -97,6 +97,25 @@ class FinalBossTest {
         assertEquals(37, g.checkpoint().iconSequence());
     }
 
+    @ParameterizedTest @EnumSource(Kind.class)
+    void recoilDoesNotMoveTheCasterAwayFromTheLockedWarning(Kind kind) {
+        var g = encounter(kind, 325);
+        var enemy = g.enemies().getFirst();
+        until(g, enemy::telegraphing);
+        double origin = enemy.x();
+        g.hit(enemy, 10, 19);
+        g.step(Controls.NONE);
+        assertEquals(origin, enemy.x());
+        assertEquals(origin, enemy.finalBoss().originX());
+        assertTrue(enemy.health() < enemy.maxHealth());
+        until(g, () -> !enemy.telegraphing());
+        assertEquals(origin, enemy.x());
+        g.hit(enemy, 10, 19);
+        assertEquals(origin, enemy.x(), "Final bosses always resist recoil");
+        g.step(Controls.NONE);
+        assertTrue(enemy.x() > origin, "The boss resumes advancing after the cast");
+    }
+
     @Test void latePrismTracksAgainForItsSecondBeamWithAFreshWarning() {
         var boss = new FinalBoss(Kind.WINDOWS);
         int ticks = 0;

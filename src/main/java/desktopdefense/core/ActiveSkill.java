@@ -1,5 +1,6 @@
 package desktopdefense.core;
 
+import desktopdefense.audio.SoundCue;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -13,6 +14,7 @@ public final class ActiveSkill {
     public static final double FIRE_WAVE_SCALE = 1.65;
     public static final int DASH_START = 17, DASH_END = 28, FINISH_SLASH = 29;
     public static final int THROW = 17, BLAST_RADIUS = 78, FIELD_RADIUS = 68;
+    public static final int BLAST_TICK = 8, FIELD_START = 12, FIELD_PERIOD = 14, FIELD_END = 54;
 
     private SkillPath path;
     private int age, direction, cooldown, landed = -1;
@@ -50,6 +52,11 @@ public final class ActiveSkill {
         poseInterrupted = false;
         cooldown = COOLDOWN;
         struck.clear();
+        game.sound(switch (path) {
+            case FIRE -> SoundCue.EMBER_CHARGE;
+            case STORM -> SoundCue.STORM_CHARGE;
+            case LASER, ROCKET -> SoundCue.GRENADE_PIN;
+        });
         return true;
     }
 
@@ -83,6 +90,7 @@ public final class ActiveSkill {
         }
         if (age < FIRE_RELEASE) return;
         if (age == FIRE_RELEASE) {
+            game.sound(SoundCue.FLAME_WAVE);
             x = game.x() + direction * 34;
             y = game.footY() - 32;
         }
@@ -99,7 +107,10 @@ public final class ActiveSkill {
     private void storm(Game game) {
         if (age >= DASH_START && age <= DASH_END) {
             double from = game.x();
-            if (age == DASH_START) dashOrigin = from;
+            if (age == DASH_START) {
+                dashOrigin = from;
+                game.sound(SoundCue.STORM_DASH);
+            }
             game.advanceStormDash(direction);
             cut(game, from - direction * 10, game.x() + direction * 10, game.footY() - 22, 22, game.bladeDamage() * 2);
         } else if (age == FINISH_SLASH) {
@@ -141,15 +152,17 @@ public final class ActiveSkill {
         }
         int t = impactAge();
         if (explosiveGrenade()) {
-            if (t == 8) pulse(game, BLAST_RADIUS, game.shotDamage() * 5);
+            if (t == BLAST_TICK) pulse(game, BLAST_RADIUS, game.shotDamage() * 5);
             if (t >= 34) path = null;
         } else {
-            if (t >= 12 && t <= 54 && (t - 12) % 14 == 0) pulse(game, FIELD_RADIUS, game.shotDamage() * 2);
+            if (t >= FIELD_START && t <= FIELD_END && (t - FIELD_START) % FIELD_PERIOD == 0)
+                pulse(game, FIELD_RADIUS, game.shotDamage() * 2);
             if (t >= 72) path = null;
         }
     }
 
     private void pulse(Game game, int radius, int damage) {
+        game.sound(explosiveGrenade() ? SoundCue.BLAST : SoundCue.MAGNET_PULSE);
         for (var enemy : game.enemies()) {
             double dx = Math.max(0, Math.abs(enemy.x() - x) - enemy.size() / 2.0);
             double dy = Math.max(0, y - enemy.footY());

@@ -1,5 +1,7 @@
 package desktopdefense.core;
 
+import desktopdefense.audio.SoundCue;
+
 import static desktopdefense.core.GameConfig.GROUND;
 import static desktopdefense.core.GameConfig.WIDTH;
 
@@ -22,6 +24,7 @@ public final class LuaUltimate {
         path = game.path();
         direction = game.facing();
         age = 0;
+        game.sound(path == SkillPath.LASER ? SoundCue.LASER_CHARGE : SoundCue.RADIO);
     }
 
     public double muzzleX(Game game) { return game.x() + direction * MUZZLE_OFFSET; }
@@ -32,7 +35,9 @@ public final class LuaUltimate {
     public int planeY() { return planeY(age - WINDUP); }
     private static int releaseTick(int drop) { return FIRST_DROP + drop * DROP_INTERVAL; }
     public int bombAge(int drop) { return age - WINDUP - releaseTick(drop); }
-    public double bombX(int drop) { return planeX(releaseTick(drop)) - .75 * bombAge(drop); }
+    private static double bombX(int drop, int ticksSinceRelease) { return planeX(releaseTick(drop)) - .75 * ticksSinceRelease; }
+    public double bombX(int drop) { return bombX(drop, bombAge(drop)); }
+    public double bombImpactX(int drop) { return bombX(drop, FALL_TICKS); }
     public double bombY(int drop) {
         int start = planeY(releaseTick(drop)) + 12;
         double t = bombAge(drop) / (double)FALL_TICKS;
@@ -45,11 +50,15 @@ public final class LuaUltimate {
         if (path == SkillPath.LASER) {
             int firing = age - WINDUP;
             if (firing >= BEAM_TICKS) dismiss();
-            else if (firing >= 0 && firing % PULSE_TICKS == 0) pulse(game);
+            else if (firing >= 0 && firing % PULSE_TICKS == 0) {
+                if (firing % (2 * PULSE_TICKS) == 0) game.sound(SoundCue.BEAM);
+                pulse(game);
+            }
             return;
         }
+        if (age == WINDUP) game.sound(SoundCue.FLYBY);
         for (int drop = 0; drop < DROPS; drop++) {
-            if (bombAge(drop) == FALL_TICKS) impact(game, bombX(drop));
+            if (bombAge(drop) == FALL_TICKS) impact(game, bombImpactX(drop));
         }
         if (bombAge(DROPS - 1) > FALL_TICKS && planeX() < -50) dismiss();
     }
@@ -66,6 +75,7 @@ public final class LuaUltimate {
     }
 
     private void impact(Game game, double x) {
+        game.sound(SoundCue.BOMB_IMPACT);
         game.show(new Game.Effect(Game.EffectType.AIRSTRIKE, x, GROUND, game.effectTime()));
         for (var foe : game.enemies()) {
             double dx = Math.max(0, Math.abs(foe.x() - x) - foe.size() / 2.0);

@@ -64,6 +64,7 @@ final class DisplayHost {
 
     private void install(JFrame candidate, boolean transparent) {
         var previous = frame;
+        candidate.setIconImage(DialogStyle.ICON);
         candidate.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         candidate.addWindowFocusListener(events);
         candidate.addWindowListener(events);
@@ -116,19 +117,24 @@ final class DisplayHost {
 
     private JFrame recoveryWindow() {
         var window = new JFrame("Desktop Defense · 게임 복귀");
+        window.setIconImage(DialogStyle.ICON);
         window.setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         window.setAutoRequestFocus(false);
         window.setResizable(false);
         var panel = new JPanel(new BorderLayout(0, 10));
-        panel.setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
-        panel.add(new JLabel("바탕화면 사용 중 · 게임이 멈춰 있습니다."), BorderLayout.NORTH);
+        DialogStyle.panel(panel);
+        panel.add(DialogStyle.heading("게임이 일시정지되었습니다"), BorderLayout.NORTH);
         var actions = new JPanel(new FlowLayout(FlowLayout.LEADING, 4, 0));
+        actions.setOpaque(false);
         var back = new JButton("게임 복귀");
         back.addActionListener(e -> restore(true));
         var regular = new JButton("일반 창으로 복귀");
         regular.addActionListener(e -> restore(false));
         var quit = new JButton("종료");
         quit.addActionListener(e -> close.run());
+        DialogStyle.button(back, true);
+        DialogStyle.button(regular, false);
+        DialogStyle.button(quit, false);
         actions.add(back); actions.add(regular); actions.add(quit);
         panel.add(actions);
         window.setContentPane(panel);

@@ -43,6 +43,14 @@ final class PixelUi {
         g.drawString(value, x, baseline);
     }
 
+    static void keycap(Graphics2D g, String key, int x, int y, int width, Color ink) {
+        rect(g, x, y, width, 16, EDGE);
+        rect(g, x + 2, y + 14, width - 4, 1, LIGHT);
+        g.setFont(BODY.deriveFont(11f));
+        g.setColor(ink);
+        g.drawString(key, x + (width - g.getFontMetrics().stringWidth(key)) / 2, y + 12);
+    }
+
     static void rect(Graphics2D g, int x, int y, int w, int h, Color color) {
         g.setColor(color);
         g.fillRect(x, y, w, h);

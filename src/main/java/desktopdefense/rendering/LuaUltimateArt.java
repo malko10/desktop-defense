@@ -10,6 +10,8 @@ import java.awt.Graphics2D;
 final class LuaUltimateArt {
     private static final Color ICE = new Color(0xe2ffff), CYAN = new Color(0x50f6ff),
             BLUE = new Color(0x268bd1), GLOW = new Color(59, 198, 255, 85);
+    private static final Color BEAM_EDGE = new Color(38, 139, 209, 142), BEAM_BODY = new Color(80, 246, 255, 165);
+    private static final Color MARK = new Color(252, 192, 105, 210), SHADOW = new Color(40, 32, 46, 170);
 
     static void fighter(Graphics2D scene, Game game, int x, int foot) {
         var cast = game.luaUltimate();
@@ -38,6 +40,10 @@ final class LuaUltimateArt {
             int lift = Math.max(0, 6 - age);
             g.rotate(lift * .06, 3, -22);
             g.drawImage(Sprites.HEAVY_LASER, muzzle - 59, cy - 8, 59, 17, null);
+            // The exposed coils light toward the muzzle as the charge builds.
+            int cells = Math.min(5, 1 + age * 5 / LuaUltimate.WINDUP);
+            for (int i = 0; i < cells; i++)
+                PixelUi.rect(g, muzzle - 24 + i * 4, cy + 3, 2, 3, i == cells - 1 ? ICE : CYAN);
             if (age < LuaUltimate.WINDUP) {
                 double t = age / (double)LuaUltimate.WINDUP;
                 int radius = (int)(18 - t * 11);
@@ -76,11 +82,12 @@ final class LuaUltimateArt {
             int h = LuaUltimate.BEAM_HALF_HEIGHT;
             g.setColor(GLOW);
             g.fillRect(3, -h - 3, width, 2 * h + 6);
-            g.setColor(BLUE);
+            g.setColor(BEAM_EDGE);
             g.fillPolygon(new int[]{0,14,width,width,14}, new int[]{0,-h,-h,h,h}, 5);
-            g.setColor(CYAN);
+            g.setColor(BEAM_BODY);
             g.fillPolygon(new int[]{0,16,width,width,16}, new int[]{0,-h+4,-h+4,h-4,h-4}, 5);
-            int core = 6 + age / 2 % 3;
+            int remaining = LuaUltimate.BEAM_TICKS - age;
+            int core = Math.min(remaining, 4 + Math.max(0, 3 - age / 2));
             PixelUi.rect(g, 4, -core, width, 2 * core, ICE);
             // Short stepped ribbons move outwards from the muzzle along both edges of the beam.
             for (int start = age * 5 % 98 - 98; start < width; start += 98) {
@@ -98,8 +105,14 @@ final class LuaUltimateArt {
                 PixelUi.rect(g, i + 9, core + 2, 36, 2, ICE);
                 PixelUi.rect(g, i + 23, h + 3, 12, 2, BLUE);
             }
+            int pulse = age % LuaUltimate.PULSE_TICKS;
+            int flare = 16 - pulse;
+            g.setColor(CYAN);
+            g.fillPolygon(new int[]{-5,0,6,10,21,10,5,0}, new int[]{0,-4,-flare,-5,0,6,flare,4}, 8);
+            PixelUi.rect(g, -2, -2, 16, 5, ICE);
+            int ring = 7 + 3 * pulse;
             g.setColor(ICE);
-            g.fillPolygon(new int[]{-7,0,6,10,20,10,4,0}, new int[]{0,-4,-15,-5,0,6,15,4}, 8);
+            g.drawArc(ring, -h + pulse, 5 + pulse, 2 * (h - pulse), -72, 144);
         } finally { g.dispose(); }
     }
 
@@ -117,8 +130,24 @@ final class LuaUltimateArt {
             int age = cast.bombAge(i);
             if (age < 0 || age >= LuaUltimate.FALL_TICKS) continue;
             int bx = (int)cast.bombX(i), by = (int)cast.bombY(i);
-            PixelUi.rect(g, bx + 2, by - 15, 2, 7, new Color(221, 216, 159, 155));
-            g.drawImage(Sprites.SUPPORT_BOMB, bx - 7, by - 8, 14, 16, null);
+            int groundX = (int)Math.round(cast.bombImpactX(i));
+            int gap = 4 + (LuaUltimate.FALL_TICKS - age) / 2;
+            int groundY = GameConfig.GROUND - 2;
+            PixelUi.rect(g, groundX - gap - 5, groundY - 2, 6, 3, SHADOW);
+            PixelUi.rect(g, groundX + gap - 1, groundY - 2, 6, 3, SHADOW);
+            PixelUi.rect(g, groundX - gap - 4, groundY - 1, 4, 1, MARK);
+            PixelUi.rect(g, groundX + gap, groundY - 1, 4, 1, MARK);
+            g.setColor(MARK);
+            g.drawLine(groundX - 3, groundY - 6, groundX, groundY - 3);
+            g.drawLine(groundX, groundY - 3, groundX + 3, groundY - 6);
+            int streak = 3 + age / 3;
+            PixelUi.rect(g, bx + 2, by - 8 - streak, 2, streak, new Color(221, 216, 159, 155));
+            var bomb = (Graphics2D)g.create();
+            try {
+                bomb.translate(bx, by);
+                bomb.rotate(.65 * (1 - age / (double)LuaUltimate.FALL_TICKS));
+                bomb.drawImage(Sprites.SUPPORT_BOMB, -7, -8, 14, 16, null);
+            } finally { bomb.dispose(); }
         }
     }
 

@@ -5,11 +5,15 @@ import java.nio.file.Path;
 import java.util.*;
 
 /** A settings-only file has no run. The run contains committed progress, never live combat actors. */
-public record SaveData(int version, GameConfig config, Sources sources, Checkpoint run, boolean muted) {
+public record SaveData(int version, GameConfig config, Sources sources, Checkpoint run, boolean muted, boolean music) {
     public static final int VERSION = 6;
 
     public SaveData(int version, GameConfig config, Sources sources, Checkpoint run) {
         this(version, config, sources, run, false);
+    }
+
+    public SaveData(int version, GameConfig config, Sources sources, Checkpoint run, boolean muted) {
+        this(version, config, sources, run, muted, false);
     }
 
     public SaveData {

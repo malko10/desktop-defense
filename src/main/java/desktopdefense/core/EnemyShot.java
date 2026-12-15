@@ -10,6 +10,8 @@ public final class EnemyShot {
     private double x, y, life = 1.7;
     private final double angle, vx, vy;
     private int ticks;
+    // A dodged bolt keeps travelling toward the core. It can collide again after passing the fighter.
+    boolean passingHero;
     final int heroDamage, coreDamage;
 
     EnemyShot(double x, double y, double angle, int heroDamage, int coreDamage) {

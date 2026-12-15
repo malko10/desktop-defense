@@ -5,6 +5,32 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DeveloperArenaTest {
+    @Test void trialLoadoutsRechargeBothKeysWithoutChangingTheCampaignOrClearingTargets() {
+        for (Hero hero : Hero.values()) {
+            var source = new Game(GameConfig.load());
+            source.chooseHero(hero);
+            source.activate();
+            var save = source.checkpoint();
+            var arena = source.practiceArena();
+            arena.spawnPractice(MonsterType.TANK, null);
+            for (var path : SkillPath.choices(hero)) {
+                source.tryPracticePath(path);
+                assertNull(source.path());
+                assertSame(save, source.checkpoint());
+                arena.tryPracticePath(path);
+                assertEquals(path, arena.path());
+                assertTrue(arena.ultimateUnlocked() && arena.activeSkillUnlocked());
+                assertEquals(0, arena.ultimateCooldown());
+                assertEquals(0, arena.activeSkill().cooldown());
+                assertEquals(0, arena.skillPoints());
+                arena.step(new Controls(false,false,false,false,false,0,false,false,false,true));
+                assertTrue(arena.ultimateCooldown() > 0);
+            }
+            assertEquals(1, arena.remaining());
+            assertNull(arena.checkpoint());
+        }
+    }
+
     @Test void bothHeroesCanBuyAndRespecializeInAnIndependentArena() {
         for (Hero hero : Hero.values()) {
             var source = new Game(GameConfig.load());

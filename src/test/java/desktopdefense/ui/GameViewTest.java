@@ -12,6 +12,24 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class GameViewTest {
     @ParameterizedTest
+    @CsvSource({"1080,540", "720,720", "1500,500", "1920,1032"})
+    void windowedSkyAndCityCoverEvenTheViewportMargins(int width, int height) throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var view = new GameView(new Game(GameConfig.load()));
+            view.setSize(width, height);
+            view.setDesktopMode(false, null);
+            view.setBackground(Color.MAGENTA);
+            var image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+            var g = image.createGraphics();
+            try { view.paint(g); } finally { g.dispose(); }
+            for (int x : new int[]{0, width / 2, width - 1}) {
+                for (int y : new int[]{0, height / 2, height - 1})
+                    assertNotEquals(Color.MAGENTA.getRGB(), image.getRGB(x, y));
+            }
+        });
+    }
+
+    @ParameterizedTest
     @CsvSource({"1080,540", "1920,1032", "2560,720", "720,540"})
     void bossHealthBarIsCentredOnTheMonitor(int width, int height) {
         var arena = new Game(GameConfig.load()).practiceArena();

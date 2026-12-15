@@ -43,6 +43,23 @@ class ActiveSkillTest {
         for (int i = 0; i < ticks; i++) game.step(Controls.NONE);
     }
 
+    @Test void giantFlameBladeKeepsItsLengthAndStaysAboveTheGroundThroughoutTheCombo() {
+        var game = arena(SkillPath.FIRE, 1);
+        game.step(L);
+        advance(game, AncientSword.DRAW_TICKS);
+        var seen = java.util.EnumSet.noneOf(SwordStroke.class);
+        for (int i = 0; i < 150; i++) {
+            game.step(new Controls(false, false, false, true));
+            if (game.swing() <= 0) continue;
+            seen.add(game.stroke());
+            var pose = game.swordPose();
+            assertTrue(game.footY() + pose.tipY() <= GROUND);
+            assertEquals(AncientSword.BLADE_LENGTH,
+                    Math.hypot(pose.tipX() - pose.handX(), pose.tipY() - pose.handY()), 1e-6);
+        }
+        assertEquals(java.util.EnumSet.allOf(SwordStroke.class), seen);
+    }
+
     @ParameterizedTest @ValueSource(ints = {-1, 1})
     void ancientFlameHitsWithItsBladeForEightSeconds(int direction) {
         var game = arena(SkillPath.FIRE, direction);

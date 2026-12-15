@@ -43,7 +43,7 @@ public enum SwordStroke {
 
     public Pose pose(double phase) { return (side ? SIDE : OVERHEAD)[frame(phase)]; }
 
-    double contactStart() { return firstContact / (double)frames.length; }
-    double contactEnd() { return (lastContact + 1) / (double)frames.length; }
+    public double contactStart() { return firstContact / (double)frames.length; }
+    public double contactEnd() { return (lastContact + 1) / (double)frames.length; }
 
 }

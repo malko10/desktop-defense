@@ -17,6 +17,15 @@ final class HeroArt {
     void fighter(Graphics2D scene, Game game) {
         int x = (int)Math.round(game.x()), y = (int)Math.round(game.footY());
         boolean ian = game.hero() == Hero.IAN;
+        if (game.dashing()) {
+            Color trail = game.evading() ? PixelUi.MINT : PixelUi.MUTED;
+            for (int i = 0; i < 3; i++) {
+                int length = 11 + (int)((game.stride() * 28 + i * 9) % 17);
+                int offset = 7 + i * 4;
+                int left = game.facing() > 0 ? x - offset - length : x + offset;
+                PixelUi.rect(scene, left, y - 10 - i * 7, length, 2, trail);
+            }
+        }
         if (game.luaUltimate().posing()) {
             LuaUltimateArt.fighter(scene, game, x, y);
             return;
@@ -64,7 +73,8 @@ final class HeroArt {
         boolean run = air || game.gait() == Game.Motion.RUN;
         FighterSprite strip = ian ? (run ? FighterSprite.IAN_RUN : FighterSprite.IAN_WALK)
                 : (run ? FighterSprite.LUA_RUN : FighterSprite.LUA_WALK);
-        int frame = air ? 2 : (int)(game.stride() * 6) % 6;
+        int frame = (int)(game.stride() * 6) % 6;
+        if (air) frame = game.verticalSpeed() < -105 ? 1 : game.verticalSpeed() < 135 ? 2 : 3;
         if (game.dashing()) {
             var echo = (Graphics2D)scene.create();
             try {

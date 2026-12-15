@@ -4,6 +4,7 @@ import desktopdefense.core.Game;
 import desktopdefense.save.SaveData.Checkpoint;
 import desktopdefense.core.GameConfig;
 import desktopdefense.rendering.GameRenderer;
+import desktopdefense.rendering.ShopScreen;
 import desktopdefense.filesystem.IconCatalog;
 import java.awt.*;
 import javax.swing.JPanel;
@@ -14,6 +15,8 @@ final class GameView extends JPanel {
     private Game game;
     private final GameRenderer renderer;
     private boolean overlay;
+    private Rectangle hovered;
+    private Game.Mode hoverMode;
     GameView(Game game) {
         this.game = game;
         setFocusable(true);
@@ -27,9 +30,21 @@ final class GameView extends JPanel {
         repaint();
     }
 
-    void skillsTab(Boolean show) { renderer.setSkillsTab(show); repaint(); }
+    void skillsTab(Boolean show) { hover(null); renderer.setSkillsTab(show); repaint(); }
+    void hover(Rectangle bounds) {
+        if (java.util.Objects.equals(bounds, hovered) && hoverMode == game.mode()) return;
+        hovered = bounds;
+        hoverMode = game.mode();
+        setCursor(Cursor.getPredefinedCursor(bounds == null ? Cursor.DEFAULT_CURSOR : Cursor.HAND_CURSOR));
+        repaint();
+    }
+    void receipt(String message, boolean success) {
+        renderer.setShopReceipt(new ShopScreen.Receipt(message, success, game.effectTime()));
+        repaint();
+    }
     void setGame(Game active) { game = active; skillsTab(null); }
     void setMuted(boolean muted) { renderer.setMuted(muted); repaint(); }
+    void setMusic(boolean music) { renderer.setMusic(music); repaint(); }
     boolean skillsVisible() { return renderer.skillsVisible(game); }
 
     private double scale() {
@@ -77,6 +92,8 @@ final class GameView extends JPanel {
                 g.setColor(ACTIVE_SURFACE);
                 g.fillRect(0, 0, getWidth(), getHeight());
                 g.setComposite(AlphaComposite.SrcOver);
+            } else {
+                renderer.drawBackdrop(g, getWidth(), getHeight());
             }
             var world = (Graphics2D)g.create();
             try {
@@ -84,7 +101,8 @@ final class GameView extends JPanel {
                 // The physics baseline maps to the last row of the usable monitor (or window).
                 world.translate((getWidth() - GameConfig.WIDTH * scale) / 2, getHeight() - GameConfig.GROUND * scale);
                 world.scale(scale, scale);
-                world.clipRect(0, 0, GameConfig.WIDTH, GameConfig.GROUND);
+                int visibleHeight = (int)Math.ceil(getHeight() / scale);
+                world.clipRect(0, GameConfig.GROUND - visibleHeight, GameConfig.WIDTH, visibleHeight);
                 renderer.drawWorld(world, game);
             } finally { world.dispose(); }
             g.translate(uiLeft(), uiTop());
@@ -93,6 +111,7 @@ final class GameView extends JPanel {
             renderer.drawInterface(g, game, (int)((getWidth() / 2.0 - uiLeft()) / unit),
                     (int)(-uiTop() / unit), (int)((getHeight() * .5 - uiTop()) / unit),
                     (int)(getWidth() / unit));
+            if (hovered != null && game.mode() == hoverMode) GameRenderer.highlight(g, hovered);
         } finally { g.dispose(); }
     }
 }

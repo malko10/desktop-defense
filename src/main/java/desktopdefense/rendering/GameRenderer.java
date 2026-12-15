@@ -17,13 +17,14 @@ public final class GameRenderer {
             WHITE = new Color(0xf5f2dd), DIM = new Color(0xafbac6), PEACH = new Color(0xffb58e);
     public static final Rectangle ACTION = new Rectangle(53, 298, 152, 33);
     private static final Rectangle BATTLE_PAUSE = new Rectangle(145, 10, 37, 24);
-    private static final Rectangle MENU_PAUSE = new Rectangle(324, 145, 41, 24);
+    private static final Rectangle MENU_PAUSE = new Rectangle(324, 120, 41, 24);
     private static final Rectangle SHOP_PAUSE = new Rectangle(950, 17, 41, 24);
-    static final Rectangle MENU_PANEL = new Rectangle(42, 138, 334, 274);
-    static final Rectangle PAUSE_PANEL = new Rectangle(42, 241, 334, 171);
+    private static final Rectangle CLEAR_PAUSE = new Rectangle(669, 24, 36, 20);
+    static final Rectangle MENU_PANEL = new Rectangle(42, 111, 334, 328);
+    static final Rectangle PAUSE_PANEL = new Rectangle(42, 161, 334, 251);
     static final Rectangle RESULT_PANEL = new Rectangle(42, 182, 334, 199);
     static final Rectangle SHOP_PANEL = new Rectangle(83, 47, 914, 438);
-    static final Rectangle CLEAR_PANEL = new Rectangle(389, 16, 293, 74);
+    static final Rectangle CLEAR_PANEL = new Rectangle(369, 16, 346, 124);
 
     public static Rectangle panelBounds(Game.Mode mode) {
         return switch (mode) {
@@ -39,18 +40,29 @@ public final class GameRenderer {
     public static Rectangle pauseButton(Game.Mode mode) {
         return switch (mode) {
             case PLAYING -> BATTLE_PAUSE;
-            case SHOP, WAVE_CLEAR -> SHOP_PAUSE;
+            case SHOP -> SHOP_PAUSE;
+            case WAVE_CLEAR -> CLEAR_PAUSE;
             case READY -> MENU_PAUSE;
             default -> null;
         };
     }
+
+    public static void highlight(Graphics2D g, Rectangle bounds) {
+        for (int x : new int[]{bounds.x - 1, bounds.x + bounds.width})
+            for (int y : new int[]{bounds.y - 1, bounds.y + bounds.height}) {
+                box(g, x < bounds.x ? x : x - 7, y, 9, 2, WHITE);
+                box(g, x, y < bounds.y ? y : y - 6, 2, 8, WHITE);
+            }
+    }
     public static final Rectangle SOURCES = new Rectangle(213, 298, 152, 33);
     public static final Rectangle CONTINUE = new Rectangle(53, 338, 152, 33);
     public static final Rectangle QUIT = new Rectangle(213, 338, 152, 33);
-    public static final Rectangle DISPLAY = new Rectangle(53, 378, 220, 24);
-    public static final Rectangle SOUND = new Rectangle(278, 378, 87, 24);
-    private boolean muted;
+    public static final Rectangle DISPLAY = new Rectangle(53, 378, 152, 24);
+    public static final Rectangle SOUND = new Rectangle(213, 378, 74, 24);
+    public static final Rectangle MUSIC = new Rectangle(291, 378, 74, 24);
+    private boolean muted, music;
     public void setMuted(boolean value) { muted = value; }
+    public void setMusic(boolean value) { music = value; }
     private boolean overlay;
     private String fallbackReason;
 
@@ -60,8 +72,10 @@ public final class GameRenderer {
     }
 
     private Boolean skillsTab;
+    private ShopScreen.Receipt shopReceipt;
     public boolean skillsVisible(Game game) { return skillsTab == null ? game.skillPoints() > 0 : skillsTab; }
-    public void setSkillsTab(Boolean show) { skillsTab = show; }
+    public void setSkillsTab(Boolean show) { skillsTab = show; shopReceipt = null; }
+    public void setShopReceipt(ShopScreen.Receipt receipt) { shopReceipt = receipt; }
 
     private Checkpoint saved;
     private String saveWarning = "";
@@ -73,16 +87,29 @@ public final class GameRenderer {
 
 
     public GameRenderer(GameConfig config) { backdrop = Backdrop.paint(config.laneTop()); }
+    public static Image applicationIcon() {
+        var image = new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB);
+        var g = image.createGraphics();
+        try { g.drawImage(Sprites.CORE, 0, 0, 32, 32, null); }
+        finally { g.dispose(); }
+        return image;
+    }
     public void setIcons(IconCatalog icons) { this.icons = icons; }
     public void setSaveStatus(Checkpoint saved, String warning) {
         this.saved = saved;
         saveWarning = warning;
     }
 
+    public void drawBackdrop(Graphics2D g, int width, int height) {
+        double cover = Math.max(width / (double) WIDTH, height / (double) HEIGHT);
+        int w = (int)Math.ceil(WIDTH * cover), h = (int)Math.ceil(HEIGHT * cover);
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+        g.drawImage(backdrop, (width - w) / 2, height - h, w, h, null);
+    }
+
     public void drawWorld(Graphics2D g, Game game) {
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        if (!overlay) g.drawImage(backdrop, 0, 0, null);
         core(g, game);
         if (game.mode() == Game.Mode.READY) {
             IconMonsterPainter.draw(g, icons.forMonster(1), 115, game.config().monsterSize(), Game.Motion.IDLE, 0, 0, 0);
@@ -107,22 +134,9 @@ public final class GameRenderer {
                 } finally { arrival.dispose(); }
                 continue;
             }
-            if (enemy.type() == MonsterType.FOLDER && enemy.windingUp()) {
-                int bx = Math.clamp((int)enemy.x() - 42, 2, WIDTH - 86), by = GROUND - enemy.size() - 33;
-                box(g, bx, by, 84, 21, INK);
-                text(g, "충격파!", bx + 7, by + 16, UI, PEACH);
-                box(g, (int) enemy.x() - Game.SHOCK_RANGE, GROUND - 2, 2 * Game.SHOCK_RANGE, 3, PEACH);
-            }
+            if (enemy.windingUp()) FinalBossArt.folderWarning(g, enemy);
             if (enemy.finalBoss() != null) FinalBossArt.hazards(g, enemy);
             drawEnemy(g, enemy, game.time(), 0);
-            if (enemy.burning()) {
-                int ex = (int)enemy.x(), ey = (int)enemy.footY() - enemy.size() - 13;
-                box(g, ex - 4, ey + 2, 8, 5, PEACH);
-                box(g, ex, ey - (int)(game.time() * 10) % 3, 3, 6, PixelUi.GOLD);
-            }
-            if (!enemy.isBoss() && enemy.health() < enemy.maxHealth())
-                bar(g, (int) enemy.x() - enemy.size() / 2, (int)enemy.footY() - enemy.size() - 8, enemy.size(), 3,
-                        (double) enemy.health() / enemy.maxHealth(), PEACH);
         }
         if (game.arrivingBoss() == null) CoreCareArt.channel(g, game);
         hero(g, game);
@@ -139,7 +153,11 @@ public final class GameRenderer {
             if (fallen != null) drawEnemy(g, fallen, game.effectTime(), (game.effectTime() - effect.born()) / 0.45);
             sparks(g, effect, game.effectTime());
         }
-        if (game.arrivingBoss() == null) {
+        if (game.arrivingBoss() == null && !game.finished()) {
+            for (var enemy : game.enemies()) {
+                CombatArt.enemyStatus(g, enemy, game.time());
+                if (enemy.finalBoss() != null) FinalBossArt.target(g, enemy.finalBoss());
+            }
             CoreCareArt.recovery(g, game);
             CoreCareArt.prompt(g, game);
         }
@@ -193,14 +211,31 @@ public final class GameRenderer {
             text(g, game.practice() ? "P 훈련" : "W" + game.waveNumber() + "/" + game.waveCount(), 20, 27, MONO, MINT);
             int coinX = boss == null ? 187 : 12, coinY = boss == null ? 10 : 36;
             box(g, coinX, coinY, 92, 24, INK);
-            text(g, game.coins() + " Coin", coinX + 7, coinY + 17, MONO, PixelUi.GOLD);
+            PixelUi.coin(g, coinX + 6, coinY + 5);
+            text(g, Integer.toString(game.coins()), coinX + 25, coinY + 17, MONO, PixelUi.GOLD);
             text(g, "남은 적 " + game.remaining(), 73, 27, UI.deriveFont(12f), WHITE);
+            if (!game.practice()) {
+                for (int i = 0; i < game.waveCount(); i++)
+                    box(g, 17 + 12 * i, 32, 10, 2, i < game.waveNumber() ? MINT : PixelUi.LIGHT);
+                if (game.waveTime() < 3 && boss == null) waveTip(g, game);
+            }
+            if (game.skillPoints() > 0)
+                text(g, "+" + game.skillPoints() + "P", coinX + 62, coinY + 17, MONO, MINT);
             if (game.activeSkillUnlocked() && !game.downed()) {
-                SkillHud.draw(g, game, cx, 2 * cy - top);
+                // Anchor above the lane so the icons never cover a fighter crossing the centre.
+                int laneHeight = Math.max(132, GROUND - game.config().laneTop());
+                var hud = (Graphics2D)g.create();
+                try {
+                    // A second jump can carry a fighter above the lane. Keep the sprite readable then.
+                    if (Math.abs(game.x() - WIDTH / 2) * worldScale < 53 + 25 * worldScale
+                            && GROUND - game.footY() + 60 > laneHeight)
+                        hud.setComposite(AlphaComposite.SrcOver.derive(.22f));
+                    SkillHud.draw(hud, game, cx, 2 * cy - top - (int)Math.round(laneHeight * worldScale));
+                } finally { hud.dispose(); }
             }
         }
         if (game.mode() == Game.Mode.WAVE_CLEAR) ShopScreen.drawTransition(g, game);
-        else if (game.mode() == Game.Mode.SHOP) ShopScreen.draw(g, game, skillsVisible(game));
+        else if (game.mode() == Game.Mode.SHOP) ShopScreen.draw(g, game, skillsVisible(game), shopReceipt);
         else if (game.mode() == Game.Mode.VICTORY || game.mode() == Game.Mode.GAME_OVER)
             MenuArt.result(g, game, icons.images().size());
         else if (game.mode() != Game.Mode.PLAYING) {
@@ -212,8 +247,9 @@ public final class GameRenderer {
             text(g, "Esc", pause.x + 7, pause.y + 17, MONO, DIM);
         }
         if (!saveWarning.isEmpty()) {
-            box(g, 42, 410, Math.min(WIDTH - 50, g.getFontMetrics(UI).stringWidth(saveWarning) + 20), 25, INK);
-            text(g, saveWarning, 52, 428, UI, PEACH);
+            int y = game.mode() == Game.Mode.READY ? MENU_PANEL.y + MENU_PANEL.height + 2 : 410;
+            box(g, 42, y, Math.min(WIDTH - 50, g.getFontMetrics(UI).stringWidth(saveWarning) + 20), 25, INK);
+            text(g, saveWarning, 52, y + 18, UI, PEACH);
         }
     }
 
@@ -221,22 +257,36 @@ public final class GameRenderer {
         return enemy.type() == MonsterType.FOLDER ? Sprites.FOLDER : icons.forMonster(enemy.id());
     }
 
+    private static void waveTip(Graphics2D g, Game game) {
+        String tip = switch (game.waveNumber()) {
+            case 1 -> "J를 길게 눌러 연속 공격";
+            case 2 -> "탄이 닿기 직전에 대시로 회피";
+            case 3 -> "날개 달린 적은 점프 공격";
+            case 4 -> "코어 근처에서 S를 길게 눌러 회복";
+            case 5 -> "충격파가 터질 때 점프";
+            default -> game.skillPoints() > 0 ? "코어에서 B  ·  남은 스킬 포인트 " + game.skillPoints()
+                    : game.activeSkillUnlocked() ? "K  " + game.path().activeName : "";
+        };
+        String line = game.waveName() + (tip.isEmpty() ? "" : "   ·   " + tip);
+        double t = game.waveTime();
+        float opacity = (float)Math.clamp(Math.min(t * 6, (3 - t) * 2.5), 0, 1);
+        var banner = (Graphics2D)g.create();
+        try {
+            banner.setComposite(AlphaComposite.SrcOver.derive(opacity));
+            int x = 12 - (int)(8 * (1 - opacity));
+            var font = UI.deriveFont(12f);
+            box(banner, x, 38, banner.getFontMetrics(font).stringWidth(line) + 22, 24, INK);
+            box(banner, x, 42, 3, 16, MINT);
+            text(banner, line, x + 11, 55, font, WHITE);
+        } finally { banner.dispose(); }
+    }
+
     private void core(Graphics2D g, Game game) {
         if (game.finished() && game.coreHealth() == 0) {
             EndingArt.shatteredCore(g, game.endingProgress());
             return;
         }
-        int y = GROUND - 70 + (int) (3 * Math.sin(game.effectTime() * 2));
-        g.setColor(new Color(115, 241, 205, 24));
-        g.fillOval(CORE_X - 40, y - 13, 80, 80);
-        g.setColor(new Color(135, 247, 204, 45));
-        g.drawOval(CORE_X - 34, y - 7, 68, 68);
-        box(g, CORE_X - 34, GROUND - 10, 68, 10, INK);
-        box(g, CORE_X - 25, GROUND - 15, 50, 5, DIM);
-        box(g, CORE_X - 20, GROUND - 14, 40, 3, MINT);
-        g.drawImage(Sprites.CORE, CORE_X - 21, y, 42, 44, null);
-        if (game.coreHealth() < game.coreMax())
-            bar(g, CORE_X - 22, y - 9, 44, 5, (double)game.coreHealth() / game.coreMax(), MINT);
+        CoreCareArt.beacon(g, game);
     }
 
     private void hero(Graphics2D g, Game game) {
@@ -276,100 +326,48 @@ public final class GameRenderer {
                 FinalBossArt.impact(g, effect, p);
                 return;
             }
-            case BEAM, OVERCHARGE -> {
-                if (p < .36) {
-                    boolean strong = effect.type() == Game.EffectType.OVERCHARGE;
-                    int left = (int)Math.min(effect.x(), effect.endX()), width = (int)Math.abs(effect.endX() - x);
-                    int h = (strong ? 6 : 3) - (int)(p * 5);
-                    box(g, left, y - h, width, 2 * h + 1, new Color(0xab7de5));
-                    box(g, left, y - 1, width, 3, WHITE);
-                }
-                return;
-            }
-            case THUNDER_PILLAR -> {
-                AncientSwordArt.pillar(g, x, y, p);
-                return;
-            }
-            case STORM_IMPACT -> {
-                AncientSwordArt.groundImpact(g, x, y, p);
-                return;
-            }
-            case LIGHTNING -> {
-                if (p < .47) {
-                    int lastX = x, lastY = y;
-                    g.setStroke(new BasicStroke(3));
-                    g.setColor(new Color(0xd3b5ff));
-                    for (int i = 1; i <= 6; i++) {
-                        int xx = x + (int)((effect.endX() - x) * i / 6);
-                        int yy = y + (int)((effect.endY() - y) * i / 6) + (i == 6 ? 0 : i % 2 == 0 ? 6 : -6);
-                        g.drawLine(lastX, lastY, xx, yy);
-                        lastX = xx; lastY = yy;
-                    }
-                    g.setStroke(new BasicStroke(1));
-                }
-                return;
-            }
-            case BLAST -> {
-                if (p < .72) {
-                    int outer = (int)(effect.radius() * Math.min(1, .18 + p * 2));
-                    for (int i = 0; i < 24; i++) {
-                        double a = i * Math.PI / 12;
-                        box(g, x + (int)(outer * Math.cos(a)) - 3, y + (int)(outer * Math.sin(a)) - 3,
-                                6, 6, p < .35 ? PixelUi.GOLD : PEACH);
-                    }
-                    if (p < .25) { box(g, x - 12, y - 4, 24, 8, WHITE); box(g, x - 4, y - 12, 8, 24, WHITE); }
-                }
-                return;
-            }
+            case BEAM, OVERCHARGE -> CombatArt.beam(g, effect, p);
+            case THUNDER_PILLAR -> AncientSwordArt.pillar(g, x, y, p);
+            case STORM_IMPACT -> AncientSwordArt.groundImpact(g, x, y, p);
+            case LIGHTNING -> CombatArt.lightning(g, effect, p);
+            case BLAST -> ActiveSkillArt.rocketBlast(g, x, y, effect.radius(), p);
             case FLAME -> {
                 box(g, x - 3, y - (int)(p * 21), 6, 6, PEACH);
                 box(g, x + 2, y - 5 - (int)(p * 23), 3, 4, PixelUi.GOLD);
-                return;
             }
-            default -> { }
-        }
-        if (effect.type() == Game.EffectType.SHOCK) {
-            g.setColor(PEACH);
-            int reach = (int) (p * Game.SHOCK_RANGE);
-            g.drawArc((int) effect.x() - reach, GROUND - 16, 2 * reach, 32, 0, 180);
-        }
-        if (effect.fallen() != null && effect.fallen().type().bounty > 0)
-            text(g, "+" + effect.fallen().type().bounty + " Coin", (int) effect.x() - 20,
-                    (int) (effect.y() - 18 - 30 * p), MONO, MINT);
-        int radius = (int) ((effect.type() == Game.EffectType.HIT ? 19 : 42) * p) + 4;
-        g.setColor(effect.type() == Game.EffectType.DELETE ? WHITE : PEACH);
-        for (int i = 0; i < 8; i++) {
-            double angle = i * Math.PI / 4;
-            int size = 1 + (int) (4 * (1 - p));
-            g.fillRect((int) (effect.x() + radius * Math.cos(angle)),
-                    (int) (effect.y() + radius * Math.sin(angle)), size, size);
+            default -> CombatArt.impact(g, effect, p);
         }
     }
 
     private void card(Graphics2D g, Game game) {
         boolean menu = game.mode() == Game.Mode.READY;
         PixelUi.plate(g, panelBounds(game.mode()), PixelUi.PANEL, MINT);
-        PixelUi.title(g, menu ? "DESKTOP DEFENSE" : "PAUSED", 54, menu ? 151 : 255, 2, WHITE);
         if (menu) MenuArt.roster(g, game.hero());
-        text(g, "A D / ← → 이동 · 두 번 대시   Shift 걷기/달리기", 55, 281, UI.deriveFont(11f), DIM);
-        text(g, "Space 점프   J 공격   코어에서 B 상점 · S 회복", 55, 292, UI.deriveFont(11f), DIM);
+        else MenuArt.pause(g, game);
+        MenuArt.controls(g);
         box(g, ACTION.x, ACTION.y, ACTION.width, ACTION.height, MINT);
         box(g, ACTION.x + 3, ACTION.y + ACTION.height - 3, ACTION.width - 6, 2, new Color(0x439b95));
         text(g, menu ? "새 게임" : "전투 복귀", 66, 320, UI, INK);
+        if (!menu || saved == null) PixelUi.keycap(g, "Enter", 157, 306, 40, MINT);
         if (menu) {
             box(g, SOURCES.x, SOURCES.y, SOURCES.width, SOURCES.height, INK);
             text(g, "아이콘 폴더  " + icons.images().size(), 225, 320, UI, MINT);
             box(g, CONTINUE.x, CONTINUE.y, CONTINUE.width, CONTINUE.height, INK);
             text(g, saved == null ? "이어하기" : "이어하기 · W" + saved.wave(), 66, 360, UI, saved == null ? DIM : MINT);
+            if (saved != null) PixelUi.keycap(g, "Enter", 159, 346, 39, MINT);
             box(g, QUIT.x, QUIT.y, QUIT.width, QUIT.height, INK);
             text(g, "종료", 225, 360, UI, WHITE);
         }
         box(g, DISPLAY.x, DISPLAY.y, DISPLAY.width, DISPLAY.height, INK);
-        String mode = fallbackReason != null ? "일반 창 · " + fallbackReason
-                : overlay ? "일반 창으로 전환" : "데스크톱 오버레이로 전환";
-        text(g, mode, DISPLAY.x + 10, DISPLAY.y + 17, UI.deriveFont(13f), DIM);
+        String mode = fallbackReason != null ? fallbackReason
+                : overlay ? "일반 창으로 전환" : "바탕화면으로 전환";
+        Font font = UI.deriveFont(12f);
+        if (g.getFontMetrics(font).stringWidth(mode) > DISPLAY.width - 14) font = font.deriveFont(10f);
+        text(g, mode, DISPLAY.x + 7, DISPLAY.y + 17, font, DIM);
         box(g, SOUND.x, SOUND.y, SOUND.width, SOUND.height, INK);
-        text(g, muted ? "M  음소거" : "M  소리 켬", SOUND.x + 8, SOUND.y + 17, UI.deriveFont(12f), muted ? DIM : MINT);
+        text(g, muted ? "M 음소거" : "M 소리 켬", SOUND.x + 7, SOUND.y + 17, UI.deriveFont(12f), muted ? DIM : MINT);
+        box(g, MUSIC.x, MUSIC.y, MUSIC.width, MUSIC.height, INK);
+        text(g, music ? "N 음악 켬" : "N 음악 끔", MUSIC.x + 7, MUSIC.y + 17, UI.deriveFont(12f), music && !muted ? PixelUi.GOLD : DIM);
     }
 
     private static void bar(Graphics2D g, int x, int y, int width, int height, double fraction, Color color) {

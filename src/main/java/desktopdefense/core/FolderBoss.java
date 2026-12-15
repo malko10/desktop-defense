@@ -6,8 +6,10 @@ final class FolderBoss {
     private double untilAction = 2.2;
     private Action next = Action.SUMMON;
     private boolean followup;
+    private static final double WINDUP = .85;
 
-    boolean windingUp() { return next == Action.SHOCK && untilAction < .85; }
+    boolean windingUp() { return next == Action.SHOCK && untilAction < WINDUP; }
+    double charge() { return windingUp() ? 1 - untilAction / WINDUP : 0; }
 
     Action step(boolean enraged) {
         untilAction -= GameConfig.STEP;

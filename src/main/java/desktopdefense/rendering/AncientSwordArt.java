@@ -18,6 +18,7 @@ final class AncientSwordArt {
         var g = (Graphics2D)scene.create();
         try {
             if (skill.planting()) {
+                if (skill.plantAge() < AncientSword.IMPACT_TICK) stormCharge(g, game, skill.plantAge());
                 plant(g, skill);
                 return;
             }
@@ -27,37 +28,54 @@ final class AncientSwordArt {
             g.translate(game.x(), game.footY());
             g.scale(face, 1);
             double form = skill.fireForm();
+            double length = Math.hypot(pose.tipX() - pose.handX(), pose.tipY() - pose.handY());
+            if (swinging) fireTrail(g, game, pose, length);
             g.translate(swinging ? pose.handX() : 7, swinging ? pose.handY() : -15);
             double angle = swinging ? Math.atan2(pose.tipX() - pose.handX(), pose.handY() - pose.tipY()) : 1.83 - 1.18 * form;
-            double length = Math.hypot(pose.tipX() - pose.handX(), pose.tipY() - pose.handY());
-            if (swinging) {
-                var trail = (Graphics2D)g.create();
-                try {
-                    trail.rotate(angle);
-                    trail.scale(length / AncientSword.BLADE_LENGTH, length / AncientSword.BLADE_LENGTH);
-                    var arc = new Path2D.Double();
-                    int sign = game.stroke() == SwordStroke.UP ? 1 : -1;
-                    arc.moveTo(0, -110);
-                    arc.quadTo(sign * 48, -119, sign * 76, -74);
-                    arc.quadTo(sign * 35, -95, 0, -87);
-                    arc.closePath();
-                    trail.setColor(new Color(234, 63, 23, 185));
-                    trail.fill(arc);
-                    arc.reset();
-                    arc.moveTo(0, -109);
-                    arc.quadTo(sign * 35, -113, sign * 63, -88);
-                    arc.quadTo(sign * 35, -102, sign * 47, -93);
-                    arc.quadTo(sign * 22, -102, 0, -95);
-                    arc.closePath();
-                    trail.setColor(new Color(255, 175, 34));
-                    trail.fill(arc);
-                    trail.setColor(WHITE);
-                    trail.drawLine(0, -106, sign * 20, -107);
-                } finally { trail.dispose(); }
-            }
             g.rotate(angle);
             flame(g, skill, (int)Math.round(length), form);
         } finally { g.dispose(); }
+    }
+
+    /** Trace between the same hand and tip poses used by the three melee swings. */
+    private static void fireTrail(Graphics2D g, Game game, SwordStroke.Pose pose, double length) {
+        var stroke = game.stroke();
+        double phase = game.swingPhase();
+        if (phase <= stroke.contactStart() || phase >= stroke.contactEnd()) return;
+        var from = game.swingPose(Math.max(stroke.contactStart(), phase - .14));
+        double start = Math.atan2(from.tipX() - from.handX(), from.handY() - from.tipY());
+        double end = Math.atan2(pose.tipX() - pose.handX(), pose.handY() - pose.tipY());
+        double turn = Math.atan2(Math.sin(end - start), Math.cos(end - start));
+        if (Math.abs(turn) < .05) return;
+        var edge = new Path2D.Double();
+        var ribbon = new Path2D.Double();
+        for (int i = 0; i <= 12; i++) {
+            double t = i / 12.0;
+            double a = start + turn * t;
+            double hx = from.handX() + (pose.handX() - from.handX()) * t;
+            double hy = from.handY() + (pose.handY() - from.handY()) * t;
+            double dx = Math.sin(a) * length, dy = -Math.cos(a) * length;
+            if (stroke == SwordStroke.ACROSS) {
+                // Seen edge-on, the horizontal swing traces a shallow ellipse.
+                double line = -length * (Math.cos(start) + (Math.cos(end) - Math.cos(start)) * t);
+                dy = line + (dy - line) * .26;
+            }
+            double tipX = hx + dx, tipY = hy + dy;
+            if (i == 0) {
+                edge.moveTo(tipX, tipY);
+                ribbon.moveTo(tipX, tipY);
+            } else {
+                edge.lineTo(tipX, tipY);
+                ribbon.lineTo(tipX, tipY);
+            }
+        }
+        ribbon.quadTo(pose.handX() + .5 * (pose.tipX() - pose.handX()), pose.handY() + .5 * (pose.tipY() - pose.handY()),
+                from.handX() + length * Math.sin(start), from.handY() - length * Math.cos(start));
+        ribbon.closePath();
+        g.setColor(new Color(243, 84, 23, 142));
+        g.fill(ribbon);
+        stroke(g, edge, 4, EMBER);
+        stroke(g, edge, 1, WHITE);
     }
 
     private static void flame(Graphics2D g, AncientSword skill, int length, double form) {
@@ -92,6 +110,20 @@ final class AncientSwordArt {
             g.setComposite(AlphaComposite.SrcOver.derive(opacity));
             g.setColor(i % 3 == 0 ? WHITE : i % 3 == 1 ? Color.ORANGE : EMBER);
             g.fillRect(dx, dy, 2, 2 + i % 3);
+        }
+    }
+
+    private static void stormCharge(Graphics2D g, Game game, int age) {
+        if (age < 6) return;
+        int gap = 3 + AncientSword.IMPACT_TICK - age;
+        for (var foe : game.enemies()) {
+            if (foe.health() <= 0) continue;
+            int x = (int)Math.round(foe.x()), y = (int)Math.round(foe.footY()) - foe.size() - 10;
+            g.setColor(VIOLET);
+            g.drawLine(x - gap - 4, y - 4, x - gap, y);
+            g.drawLine(x + gap + 4, y - 4, x + gap, y);
+            g.setColor(CYAN);
+            g.fillRect(x - 1, y - gap, 2, 3);
         }
     }
 
@@ -160,13 +192,15 @@ final class AncientSwordArt {
         try {
             g.translate(x, foot);
             g.setComposite(AlphaComposite.SrcOver.derive((float)Math.clamp(1 - progress, 0, 1)));
-            int phase = (int)(progress * 9);
             var bolt = new Path2D.Double();
             var forks = new Path2D.Double();
-            var random = new java.util.Random(x * 37L + phase);
+            // Keep the discharge channel fixed while it cools so a crowd reads as one impact.
+            var random = new java.util.Random(x * 37L + foot);
             bolt.moveTo(0, 0);
             int height = 0;
-            for (int i = 0; height < GameConfig.HEIGHT; i++) {
+            var clip = g.getClipBounds();
+            int boltHeight = clip == null ? GameConfig.HEIGHT : -clip.y + 20;
+            for (int i = 0; height < boltHeight; i++) {
                 height += 12 + random.nextInt(28);
                 int dx = random.nextInt(-16, 17);
                 bolt.lineTo(dx, -height);
@@ -179,13 +213,13 @@ final class AncientSwordArt {
                     forks.lineTo(dx + side * reach, -height + 35);
                 }
             }
-            float width = (float)Math.max(1, 17 * (1 - progress));
+            float width = (float)Math.max(1, 17 * Math.pow(1 - Math.clamp(progress, 0, 1), 2));
             stroke(g, forks, 5, new Color(100, 76, 247, 170));
             stroke(g, forks, 2, CYAN);
             stroke(g, bolt, width * 2, new Color(104, 74, 255, 100));
             stroke(g, bolt, width * 1.35f, new Color(75, 120, 255));
             stroke(g, bolt, width, CYAN);
-            stroke(g, bolt, width * .43f, new Color(245, 254, 255));
+            if (progress < .48) stroke(g, bolt, width * .43f, ICE);
             int radius = 12 + (int)(progress * 30);
             g.setColor(CYAN);
             g.setStroke(new BasicStroke(2));

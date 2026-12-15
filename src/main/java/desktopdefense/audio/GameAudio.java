@@ -1,15 +1,13 @@
 package desktopdefense.audio;
 
-import java.io.IOException;
-import java.util.EnumMap;
 import java.util.EnumSet;
 import javax.sound.sampled.*;
 
 /** All device I/O stays on one worker. Bursts of identical requests occupy one pending slot. */
 public final class GameAudio implements AutoCloseable {
+    public enum Music { OFF, BREAK, WAVE, BOSS }
+    private Music music = Music.OFF;
     private final EnumSet<SoundCue> pending = EnumSet.noneOf(SoundCue.class);
-    private final EnumMap<SoundCue, Clip> clips = new EnumMap<>(SoundCue.class);
-    private final EnumSet<SoundCue> unavailable = EnumSet.noneOf(SoundCue.class);
     private boolean muted, closed, stopRequested;
     private long generation;
 
@@ -24,6 +22,12 @@ public final class GameAudio implements AutoCloseable {
         if (!closed && !muted && pending.add(cue)) notifyAll();
     }
 
+    public synchronized void arrange(Music next) {
+        if (closed || muted || next == music) return;
+        music = next;
+        notifyAll();
+    }
+
     public synchronized void setMuted(boolean value) {
         muted = value;
         if (value) silence();
@@ -31,6 +35,7 @@ public final class GameAudio implements AutoCloseable {
 
     public synchronized void silence() {
         generation++;
+        music = Music.OFF;
         pending.clear();
         stopRequested = true;
         notifyAll();
@@ -42,50 +47,67 @@ public final class GameAudio implements AutoCloseable {
     }
 
     private void run() {
+        var mixer = new CueMixer();
+        byte[] block = new byte[CueMixer.FRAMES * 2];
+        var starting = EnumSet.noneOf(SoundCue.class);
+        SourceDataLine line = null;
+        long retryAt = 0;
         try {
             while (true) {
-                SoundCue cue = null;
+                boolean stop;
+                Music track;
                 long requested;
                 synchronized (this) {
-                    while (!closed && !stopRequested && pending.isEmpty()) wait();
+                    while (!closed && !stopRequested && pending.isEmpty() && mixer.idle() && music == Music.OFF) wait();
                     if (closed) return;
+                    if (!stopRequested && line == null && retryAt != 0) {
+                        long remaining = retryAt - System.nanoTime();
+                        if (remaining > 0) {
+                            pending.clear();
+                            wait(1 + remaining / 1_000_000);
+                            continue;
+                        }
+                    }
+                    track = music;
                     requested = generation;
-                    if (stopRequested) stopRequested = false;
-                    else {
-                        cue = pending.iterator().next();
-                        pending.remove(cue);
+                    stop = stopRequested;
+                    stopRequested = false;
+                    starting.clear();
+                    starting.addAll(pending);
+                    pending.clear();
+                }
+                if (stop) {
+                    mixer.silence();
+                    if (line != null) {
+                        line.stop();
+                        line.flush();
                     }
                 }
-                if (cue == null) {
-                    for (Clip clip : clips.values()) clip.stop();
-                    continue;
-                }
-                if (unavailable.contains(cue)) continue;
-                var clip = clips.get(cue);
-                if (clip == null) {
-                    try (var pcm = cue.samples()) {
-                        clip = AudioSystem.getClip();
-                        clip.open(pcm);
-                        clips.put(cue, clip);
-                    } catch (IOException | UnsupportedAudioFileException | LineUnavailableException |
-                             IllegalArgumentException | SecurityException ex) {
-                        if (clip != null) clip.close();
-                        unavailable.add(cue);
+                if (line == null) {
+                    if (starting.isEmpty() && track == Music.OFF) continue;
+                    try {
+                        line = AudioSystem.getSourceDataLine(CueMixer.FORMAT);
+                        line.open(CueMixer.FORMAT, block.length * 4);
+                    } catch (LineUnavailableException | IllegalArgumentException | SecurityException ex) {
+                        if (line != null) line.close();
+                        line = null;
+                        retryAt = System.nanoTime() + 2_000_000_000L;
                         continue;
                     }
                 }
+                for (var cue : starting) mixer.start(cue);
+                int bytes = mixer.render(block, track);
+                if (bytes == 0) continue;
                 synchronized (this) {
                     if (closed || muted || requested != generation) continue;
                 }
-                if (!clip.isRunning()) {
-                    clip.setFramePosition(0);
-                    clip.start();
-                }
+                if (!line.isRunning()) line.start();
+                line.write(block, 0, bytes);
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
         } finally {
-            for (var clip : clips.values()) clip.close();
+            if (line != null) line.close();
         }
     }
 }

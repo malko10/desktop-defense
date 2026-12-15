@@ -3,15 +3,15 @@ package desktopdefense.ui;
 import desktopdefense.core.FinalBoss;
 import desktopdefense.core.Game;
 import desktopdefense.core.MonsterType;
+import desktopdefense.core.SkillPath;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import java.awt.event.KeyEvent;
+import static desktopdefense.ui.DialogStyle.*;
 
 /** Modal only while choosing a command. Combat and the entrance clock resume on dismissal. */
 final class DeveloperTools extends JDialog {
-    private static final Color INK = new Color(0x192334), TILE = new Color(0x304059),
-            TEXT = new Color(0xf3f0df), MINT = new Color(0x94e7ce), GOLD = new Color(0xffcf82);
     private final Game arena;
     private final JLabel status = new JLabel();
     private final JButton point;
@@ -22,11 +22,12 @@ final class DeveloperTools extends JDialog {
         super(owner, "개발자 테스트", true);
         this.arena = arena;
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
-        body.setBackground(INK);
-        body.setBorder(new EmptyBorder(14, 16, 14, 16));
+        DialogStyle.panel(body);
         body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
         setContentPane(body);
-        heading("테스트 훈련장", GOLD);
+        var title = DialogStyle.heading("훈련장   ·   실제 진행 기록은 유지됩니다");
+        title.setAlignmentX(LEFT_ALIGNMENT);
+        body.add(title);
         status.setForeground(TEXT);
         status.setAlignmentX(LEFT_ALIGNMENT);
         body.add(status);
@@ -35,6 +36,13 @@ final class DeveloperTools extends JDialog {
         point = button(tools, "스킬 포인트 +1", () -> { arena.grantPracticePoint(); refresh(); });
         button(tools, "강화 · 스킬 상점", () -> { arena.openPracticeShop(); dispose(); });
         button(tools, "스킬 포인트 회수", () -> { arena.refundPracticeSkills(); refresh(); });
+        heading("3단계 바로 체험  ·  K 스킬과 L 궁극기 재충전", GOLD);
+        var builds = row(2);
+        for (var path : SkillPath.choices(arena.hero()))
+            button(builds, path.title + "  ·  " + path.nodes.getLast(), () -> {
+                arena.tryPracticePath(path);
+                refresh();
+            });
         refresh();
         heading("몬스터 소환", MINT);
         var mobs = row(4);
@@ -45,6 +53,11 @@ final class DeveloperTools extends JDialog {
         monster(mobs, "비행형", MonsterType.WINGED);
         monster(mobs, "소환 파일", MonsterType.MINI);
         monster(mobs, "팝업", MonsterType.POPUP);
+        button(mobs, "혼합 무리", () -> {
+            for (var type : new MonsterType[]{MonsterType.TANK, MonsterType.NORMAL, MonsterType.WINGED, MonsterType.RANGED})
+                arena.spawnPractice(type, null);
+            dispose();
+        });
         heading("보스 소환", GOLD);
         var bosses = row(3);
         monster(bosses, "철갑 폴더", MonsterType.FOLDER);
@@ -74,7 +87,8 @@ final class DeveloperTools extends JDialog {
 
     private void refresh() {
         point.setEnabled(arena.skillPoints() + arena.skillRank() < 3);
-        status.setText(arena.hero().nameKo + "     " + arena.coins() + " Coin     스킬 포인트 " + arena.skillPoints()
+        String path = arena.path() == null ? "" : " · " + arena.path().title + " " + arena.skillRank() + "단계";
+        status.setText(arena.hero().nameKo + path + "     " + arena.coins() + " Coin     스킬 포인트 " + arena.skillPoints()
                 + "     남은 적 " + arena.remaining());
     }
 
@@ -102,9 +116,7 @@ final class DeveloperTools extends JDialog {
 
     private JButton button(JPanel panel, String name, Runnable action) {
         var b = new JButton(name);
-        b.setBackground(TILE);
-        b.setForeground(TEXT);
-        b.setMargin(new Insets(5, 8, 5, 8));
+        DialogStyle.button(b, false);
         b.addActionListener(e -> action.run());
         panel.add(b);
         return b;

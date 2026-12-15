@@ -18,7 +18,8 @@ import static desktopdefense.core.GameConfig.*;
 public final class Game {
     public enum Mode { READY, PLAYING, PAUSED, WAVE_CLEAR, SHOP, GAME_OVER, VICTORY }
     public enum EffectType { HIT, DELETE, CORE_HIT, SHOCK, SUMMON, FLAME, LIGHTNING, BEAM, OVERCHARGE, BLAST,
-        PRISM_BEAM, BLUE_WAVE, ZOOM, THUNDER_PILLAR, STORM_IMPACT, AIRSTRIKE }
+        PRISM_BEAM, BLUE_WAVE, ZOOM, THUNDER_PILLAR, STORM_IMPACT, AIRSTRIKE, DODGE, HERO_HIT,
+        AIR_JUMP, LAND, REVIVE }
     public enum Motion { IDLE, WALK, RUN, ATTACK, HIT, DEATH }
 
     public static final double HERO_WIDTH = 31, HERO_HEIGHT = 44;
@@ -31,6 +32,7 @@ public final class Game {
     private static final double RANGED_CHARGE = .45, RANGED_RECOIL = .14;
     private static final double RECOIL_TIME = .16;
     private static final int AIM_TICKS = 4, DASH_TICKS = 8, DASH_COOLDOWN_TICKS = 30;
+    private static final int DASH_EVADE_TICKS = 5, JUMP_BUFFER_TICKS = 6;
     private static final double MOVE_SPEED = 252, GRAVITY = 1050;
     private static final int CLEAR_TICKS = 8 * 60, HEAL_TICKS = 15;
     public static final int RESPAWN_TICKS = 10 * 60, HEAL_LOCK_TICKS = 60;
@@ -42,6 +44,7 @@ public final class Game {
     private int practicePoints;
     private java.util.function.Consumer<SoundCue> sounds = cue -> {};
     public void onSound(java.util.function.Consumer<SoundCue> sink) { sounds = java.util.Objects.requireNonNull(sink); }
+    void sound(SoundCue cue) { sounds.accept(cue); }
 
     public static final class Enemy {
         public static final int BARREL_TIP = 28; // On the 48-unit icon rig, measured from its center.
@@ -52,8 +55,8 @@ public final class Game {
         private final double speed, damageScale, flightHeight;
         private double shotDelay = 1.1, shotRecoil, aimAngle, altitude;
         private boolean firingStance;
-        private double x, hitFlash, attackDelay, stride;
-        private int health;
+        private double x, hitAge = 1, attackDelay, stride;
+        private int health, recentDamage;
         int burnTicks;
         double nextBurn, stun;
         public boolean burning() { return burnTicks > 0; }
@@ -88,13 +91,23 @@ public final class Game {
         public double shotRecoil() { return shotRecoil / RANGED_RECOIL; }
         public int size() { return size; }
         public int health() { return health; }
-        public boolean flashing() { return hitFlash > 0; }
+        public boolean flashing() { return hitAge < .13; }
+        public double hitAge() { return hitAge; }
+        public int recentDamage() { return recentDamage; }
+        public boolean stunned() { return stun > 0; }
+        public double trailingHealth() {
+            // The bright chip trails the real health bar, then catches up between attacks.
+            double remaining = Math.clamp((.45 - hitAge) / .30, 0, 1);
+            return Math.min(maxHealth, health + recentDamage * remaining);
+        }
         public int maxHealth() { return maxHealth; }
         public MonsterType type() { return type; }
         public FinalBoss finalBoss() { return finalBoss; }
         public boolean isBoss() { return boss != null || finalBoss != null; }
         public String bossName() { return finalBoss == null ? "철갑 폴더" : finalBoss.kind.title; }
         public boolean windingUp() { return boss != null && boss.windingUp(); }
+        public boolean telegraphing() { return windingUp() || finalBoss != null && finalBoss.warning() != null; }
+        public double shockCharge() { return boss == null ? 0 : boss.charge(); }
         public double stride() { return stride; }
         public Motion motion() {
             if (health <= 0) return Motion.DEATH;
@@ -127,7 +140,14 @@ public final class Game {
     }
 
     public record Effect(EffectType type, double x, double y, double born, Enemy fallen,
-                         double endX, double endY, int radius) {
+                         double endX, double endY, int radius, int amount) {
+        public Effect(EffectType type, double x, double y, double born, Enemy fallen,
+                      double endX, double endY, int radius) {
+            this(type, x, y, born, fallen, endX, endY, radius, 0);
+        }
+        static Effect loss(EffectType type, double x, double y, double born, int amount) {
+            return new Effect(type, x, y, born, null, x, y, 0, amount);
+        }
         Effect(EffectType type, double x, double y, double born, Enemy fallen) {
             this(type, x, y, born, fallen, x, y, 0);
         }
@@ -153,7 +173,8 @@ public final class Game {
     private SwordStroke stroke = SwordStroke.DOWN;
     private double lastSlash, stride;
     private boolean runSelected, dashing;
-    private int dashTicks, dashCooldown, dashFacing;
+    private boolean dodgeShown;
+    private int dashTicks, dashCooldown, dashFacing, jumpBuffer;
     private Motion gait = Motion.IDLE;
     private SkillPath path;
     private int skillRank;
@@ -186,6 +207,7 @@ public final class Game {
     private Mode pausedFrom = Mode.PLAYING;
     private int clearTicks, healTicks, healPulseTicks, lastHealAmount;
     private int endingTicks, respawnTicks, healLockTicks;
+    private int intermissionTicksElapsed;
     private int chillTicks;
     private boolean shopOpen, healHeld;
     private double x, footY, vy, knockback, immunity, swing, slashCooldown, gunCooldown;
@@ -247,7 +269,8 @@ public final class Game {
         heroHealth = heroMax();
         airJumpsUsed = 0;
         stride = 0;
-        dashTicks = dashCooldown = 0;
+        dashTicks = dashCooldown = jumpBuffer = 0;
+        intermissionTicksElapsed = 0;
         dashing = false;
         gait = Motion.IDLE;
         readyWeapon();
@@ -297,10 +320,6 @@ public final class Game {
             waveStarted = time;
             spawned = waveCoins = 0;
             spawnIn = 0;
-            bolts.clear();
-            effects.clear();
-            swing = slashCooldown = gunCooldown = 0;
-            readyWeapon();
         } else reset();
         clearTicks = 0;
         mode = Mode.PLAYING;
@@ -362,6 +381,7 @@ public final class Game {
 
     public void pause() {
         if (ticking() || ending()) {
+            jumpBuffer = 0;
             pausedFrom = mode;
             mode = Mode.PAUSED;
         }
@@ -383,6 +403,8 @@ public final class Game {
             facing = -1;
             immunity = .7;
             readyWeapon();
+            effects.add(new Effect(EffectType.REVIVE, x, footY, effectTime()));
+            sound(SoundCue.REVIVE);
         }
         if (healLockTicks > 0) healLockTicks--;
         if (healPulseTicks > 0) healPulseTicks--;
@@ -391,15 +413,19 @@ public final class Game {
             if (--introTicks == 0) arrivingBoss = null;
             return;
         }
-        if (intermission()) clearTicks++;
-        else {
+        if (intermission()) {
+            clearTicks++;
+            intermissionTicksElapsed++;
+        } else {
             time += STEP;
             spawnScheduledEnemy();
             if (arrivingBoss != null) return;
         }
         if (!wasDown) {
             var movement = shopOpen ? Controls.NONE : controls;
-            moveHero(activeSkill.posing() || ultimatePosing() ? Controls.NONE : movement);
+            boolean movementLocked = shopOpen || activeSkill.posing() || ultimatePosing();
+            if (movementLocked) jumpBuffer = 0;
+            moveHero(movementLocked ? Controls.NONE : movement);
             if (!nearCore() && !practice) shopOpen = false;
             healHeld = controls.heal() && nearCore();
             if (healing() || shopOpen) {
@@ -413,10 +439,8 @@ public final class Game {
                 else ancientSword.start(this);
                 ultimateCooldown = ULTIMATE_COOLDOWN;
                 dashTicks = 0;
-                sounds.accept(SoundCue.CAST);
             } else if (!healing() && !shopOpen && movement.skill() && !ultimatePosing() && activeSkill.start(this)) {
                 dashTicks = 0;
-                sounds.accept(SoundCue.CAST);
             }
             updateWeapon(movement.attack());
         } else stepUltimate();
@@ -437,8 +461,11 @@ public final class Game {
         moveEnemyShots();
         if (heroHealth < hpBefore) sounds.accept(SoundCue.HURT);
         tendCore();
-        if (coreHealth < coreBefore) sounds.accept(SoundCue.CORE);
-        effects.removeIf(effect -> time - effect.born() >= 0.45);
+        if (coreHealth < coreBefore) {
+            effects.add(Effect.loss(EffectType.CORE_HIT, CORE_X, GROUND - 42, effectTime(), coreBefore - coreHealth));
+            sounds.accept(SoundCue.CORE);
+        }
+        effects.removeIf(effect -> effectTime() - effect.born() >= 0.45);
         if (coreHealth == 0) {
             mode = Mode.GAME_OVER;
             sounds.accept(SoundCue.DEFEAT);
@@ -479,7 +506,10 @@ public final class Game {
         recoilTime = Math.max(0, recoilTime - STEP);
         if (reload > 0) {
             reload = Math.max(0, reload - STEP);
-            if (reload == 0) rounds = magazineSize();
+            if (reload == 0) {
+                rounds = magazineSize();
+                sound(SoundCue.RELOAD);
+            }
         }
         if (healing() || activeSkill.posing() || ultimatePosing()) {
             swing = 0;
@@ -489,7 +519,7 @@ public final class Game {
         double previousSwing = swing;
         swing = Math.max(0, swing - STEP);
         if (hero == Hero.IAN && attack && slashCooldown <= 0) {
-            sounds.accept(SoundCue.SLASH);
+            sound(ancientSword.fireTicks() > 0 ? SoundCue.FLAME_WAVE : SoundCue.SLASH);
             stroke = effectTime() - lastSlash <= .72 ? stroke.next() : SwordStroke.DOWN;
             lastSlash = effectTime();
             swingFacing = facing;
@@ -528,6 +558,8 @@ public final class Game {
     public int respawnTicks() { return respawnTicks; }
 
     private void hurtHero(int damage, double protection) {
+        int lost = Math.min(heroHealth, damage);
+        effects.add(Effect.loss(EffectType.HERO_HIT, x, footY - HERO_HEIGHT / 2, effectTime(), lost));
         heroHealth = Math.max(0, heroHealth - damage);
         immunity = protection;
         healLockTicks = HEAL_LOCK_TICKS;
@@ -538,7 +570,7 @@ public final class Game {
         luaUltimate.interrupt();
         respawnTicks = RESPAWN_TICKS;
         shopOpen = healHeld = dashing = false;
-        aimTicks = dashTicks = dashCooldown = chillTicks = 0;
+        aimTicks = dashTicks = dashCooldown = jumpBuffer = chillTicks = 0;
         knockback = vy = swing = recoilTime = reload = stride = 0;
         gait = Motion.IDLE;
     }
@@ -558,6 +590,7 @@ public final class Game {
     }
 
     private void startIntro(Enemy boss) {
+        jumpBuffer = 0;
         arrivingBoss = boss;
         introTicks = BOSS_INTRO_TICKS;
         sounds.accept(SoundCue.BOSS);
@@ -586,6 +619,13 @@ public final class Game {
     public boolean practice() { return practice; }
     public void grantPracticeCoins() { if (practice) coins = (int)Math.min(Integer.MAX_VALUE, coins + 500L); }
     public void grantPracticePoint() { if (practice) practicePoints = Math.min(3, practicePoints + 1); }
+    public void tryPracticePath(SkillPath choice) {
+        if (!practice || choice == null || choice.hero != hero) return;
+        refundPracticeSkills();
+        practicePoints = skillRank = choice.nodes.size();
+        path = choice;
+    }
+
     public void refundPracticeSkills() {
         if (!practice) return;
         resetUltimate();
@@ -617,6 +657,8 @@ public final class Game {
         coreHealth = coreMax();
         heroHealth = heroMax();
         immunity = knockback = swing = gunCooldown = slashCooldown = 0;
+        dashTicks = dashCooldown = jumpBuffer = 0;
+        dashing = false;
         mode = Mode.PLAYING;
         readyWeapon();
     }
@@ -667,9 +709,10 @@ public final class Game {
     public boolean finished() { return sceneMode() == Mode.VICTORY || sceneMode() == Mode.GAME_OVER; }
     public boolean ending() { return mode != Mode.PAUSED && finished() && endingTicks < ENDING_TICKS; }
     public double endingProgress() { return (double) endingTicks / ENDING_TICKS; }
-    public double effectTime() { return time + (clearTicks + endingTicks) * STEP; }
+    public double effectTime() { return time + (intermissionTicksElapsed + endingTicks) * STEP; }
     public int waveCount() { return campaign.size(); }
     public String waveName() { return campaign.get(waveIndex).name(); }
+    public String nextWaveName() { return waveIndex + 1 < campaign.size() ? campaign.get(waveIndex + 1).name() : ""; }
     public int remaining() { return (practice ? 0 : campaign.get(waveIndex).spawns().size() - spawned) + enemies.size(); }
     public int coins() { return coins; }
     public int waveCoins() { return waveCoins; }
@@ -697,7 +740,7 @@ public final class Game {
             levels.merge(up, 1, Integer::sum);
             if (up == Upgrade.VITALITY) heroHealth += up.amount;
             if (up == Upgrade.ARMOR) coreHealth += up.amount;
-            if (up == Upgrade.MAGAZINE) rounds += up.amount;
+            if (up == Upgrade.MAGAZINE && reload == 0) rounds += up.amount;
         }
         if (intermission()) commit(Boundary.SHOP);
         return true;
@@ -706,7 +749,11 @@ public final class Game {
     private void updatePistol(boolean attack) {
         if (aimTicks > 0) {
             if (--aimTicks == 0) {
-                sounds.accept(SoundCue.SHOT);
+                sound(switch (path) {
+                    case LASER -> SoundCue.LASER_SHOT;
+                    case ROCKET -> SoundCue.ROCKET_SHOT;
+                    case null, default -> SoundCue.SHOT;
+                });
                 recoilTime = RECOIL_TIME;
                 if (path == SkillPath.LASER) skillCombat.laser();
                 else bolts.add(new Bolt(muzzleX(), muzzleY(), shotFacing, path == SkillPath.ROCKET));
@@ -726,6 +773,7 @@ public final class Game {
         if (dashCooldown > 0) dashCooldown--;
         if (dashCooldown == 0 && controls.dashDirection() != 0) {
             dashFacing = Integer.signum(controls.dashDirection());
+            dodgeShown = false;
             dashTicks = DASH_TICKS;
             dashCooldown = DASH_COOLDOWN_TICKS;
         }
@@ -748,15 +796,25 @@ public final class Game {
         x = Math.clamp(x + (axis * speed + knockback) * STEP, HERO_WIDTH / 2, WIDTH - HERO_WIDTH / 2);
         knockback *= 0.86;
         immunity = Math.max(0, immunity - STEP);
-        if (controls.jump() && (footY == GROUND || airJumpsUsed < bonus(Upgrade.JUMP))) {
-            if (footY != GROUND) airJumpsUsed++;
+        if (controls.jump()) jumpBuffer = JUMP_BUFFER_TICKS;
+        if (jumpBuffer > 0 && (footY == GROUND || airJumpsUsed < bonus(Upgrade.JUMP))) {
+            jumpBuffer = 0;
+            if (footY != GROUND) {
+                airJumpsUsed++;
+                effects.add(new Effect(EffectType.AIR_JUMP, x, footY, effectTime()));
+            }
             // Fit each impulse to one lane-height arc. An air jump takes off from the current height.
             double headroom = GROUND - config.laneTop() - HERO_HEIGHT;
             vy = -Math.min(400, Math.sqrt(2 * GRAVITY * headroom));
-        }
+        } else if (jumpBuffer > 0) jumpBuffer--;
         vy += GRAVITY * STEP;
         footY += vy * STEP;
-        if (footY >= GROUND) { footY = GROUND; vy = 0; airJumpsUsed = 0; }
+        if (footY >= GROUND) {
+            if (vy > 130) effects.add(new Effect(EffectType.LAND, x, GROUND, effectTime()));
+            footY = GROUND;
+            vy = 0;
+            airJumpsUsed = 0;
+        }
     }
 
     void advanceStormDash(int direction) {
@@ -766,8 +824,11 @@ public final class Game {
     public SwordStroke stroke() { return stroke; }
     private double swingDuration() { return SWING_TIME / attackRate(); }
     public double swingPhase() { return 1 - swing / swingDuration(); }
-    public SwordStroke.Pose swordPose() { return weaponPose(swing > 0 ? stroke.pose(swingPhase()) : SwordStroke.DOWN.pose(0)); }
+    public SwordStroke.Pose swordPose() { return swing > 0 ? swingPose(swingPhase()) : weaponPose(SwordStroke.DOWN.pose(0)); }
+    public SwordStroke.Pose swingPose(double phase) { return weaponPose(stroke.pose(phase)); }
     public boolean dashing() { return dashing; }
+    public boolean evading() { return dashing && dashTicks >= DASH_TICKS - DASH_EVADE_TICKS; }
+    public double verticalSpeed() { return vy; }
     public boolean chilled() { return chillTicks > 0; }
     public double gripX() { return x + (swing > 0 ? swingFacing : facing) * swordPose().handX(); }
     public double gripY() { return footY + swordPose().handY(); }
@@ -775,15 +836,15 @@ public final class Game {
     public double stride() { return stride; }
 
     private SwordStroke.Pose weaponPose(SwordStroke.Pose pose) {
-        return ancientSword.fireTicks() > 0 ? ancientSword.enlarge(pose) : pose;
+        return ancientSword.fireTicks() > 0 ? ancientSword.enlarge(pose, GROUND - footY) : pose;
     }
 
     private void sweep(double previous, double current) {
         double start = Math.max(stroke.contactStart(), 1 - previous / swingDuration());
         double end = Math.min(stroke.contactEnd(), 1 - current / swingDuration());
         if (start > end) return;
-        var from = weaponPose(stroke.pose(start));
-        var to = weaponPose(stroke.pose(end));
+        var from = swingPose(start);
+        var to = swingPose(end);
         for (var enemy : enemies) {
             if (enemy.health <= 0 || struck.contains(enemy)) continue;
             int edge = ancientSword.fireTicks() > 0 ? 9 : 2;
@@ -843,12 +904,15 @@ public final class Game {
             if (enemy.finalBoss.armored()) damage = Math.max(1, (damage + 1) / 2);
             recoil = 0;
         }
+        // Merge rapid pulses from beams and blast echoes into one readable damage number.
+        enemy.recentDamage = (enemy.hitAge < .26 ? enemy.recentDamage : 0) + Math.min(enemy.health, damage);
         enemy.health -= damage;
         sounds.accept(enemy.health <= 0 ? SoundCue.DELETE : SoundCue.HIT);
-        enemy.x = Math.clamp(enemy.x + recoil, -enemy.size / 2.0, CORE_X - 25 - enemy.size / 2.0);
-        enemy.hitFlash = 0.13;
+        if (!enemy.windingUp())
+            enemy.x = Math.clamp(enemy.x + recoil, -enemy.size / 2.0, CORE_X - 25 - enemy.size / 2.0);
+        enemy.hitAge = 0;
         effects.add(new Effect(enemy.health <= 0 ? EffectType.DELETE : EffectType.HIT,
-                enemy.x, enemy.centerY(), time, enemy.health <= 0 ? enemy : null));
+                enemy.x, enemy.centerY(), effectTime(), enemy.health <= 0 ? enemy : null));
         if (enemy.health <= 0) {
             if (path == SkillPath.FIRE && skillRank >= 2 && enemy.burning()) skillCombat.spread(enemy);
             kills++;
@@ -862,15 +926,14 @@ public final class Game {
         int active = enemies.size();
         for (int i = 0; i < active; i++) {
             var enemy = enemies.get(i);
-            enemy.hitFlash -= STEP;
+            enemy.hitAge += STEP;
             enemy.shotRecoil = Math.max(0, enemy.shotRecoil - STEP);
             if (enemy.stun > 0) { enemy.stun -= STEP; continue; }
             enemy.attackDelay -= STEP;
             boolean ranged = enemy.type == MonsterType.RANGED;
             double coreStop = ranged ? firingPosition(enemy, CORE_X, GROUND - 30) : CORE_X - 25 - enemy.size / 2.0;
             double stop = ranged && !downed() ? Math.min(coreStop, firingPosition(enemy, x, footY - HERO_HEIGHT / 2)) : coreStop;
-            double next = enemy.finalBoss != null && enemy.finalBoss.warning() != null
-                    ? enemy.x : Math.min(stop, enemy.x + enemy.speed * STEP);
+            double next = enemy.telegraphing() ? enemy.x : Math.min(stop, enemy.x + enemy.speed * STEP);
             enemy.stride += (next - enemy.x) * 7 / enemy.size;
             enemy.x = next;
             if (enemy.type == MonsterType.WINGED)
@@ -887,7 +950,6 @@ public final class Game {
             } else if (enemy.finalBoss == null && enemy.x >= stop && enemy.attackDelay <= 0) {
                 coreHealth = Math.max(0, coreHealth - enemy.damage(config.coreDamage()));
                 enemy.attackDelay = 1.2;
-                effects.add(new Effect(EffectType.CORE_HIT, CORE_X, GROUND - 30, time));
             }
             if (!downed() && !activeSkill.rushing() && immunity <= 0 && overlaps(enemy, x - HERO_WIDTH / 2, x + HERO_WIDTH / 2, footY - HERO_HEIGHT, footY)) {
                 knockback = (x >= enemy.x ? 1 : -1) * 270;
@@ -926,15 +988,24 @@ public final class Game {
         while (iterator.hasNext()) {
             var shot = iterator.next();
             shot.advance();
-            if (!downed() && shot.crosses(x - HERO_WIDTH / 2, footY - HERO_HEIGHT, HERO_WIDTH, HERO_HEIGHT)) {
+            boolean crossesHero = !downed() && shot.crosses(x - HERO_WIDTH / 2, footY - HERO_HEIGHT, HERO_WIDTH, HERO_HEIGHT);
+            if (!crossesHero) shot.passingHero = false;
+            else if (evading()) {
+                shot.passingHero = true;
+                if (!dodgeShown) {
+                    dodgeShown = true;
+                    sound(SoundCue.DODGE);
+                    effects.add(new Effect(EffectType.DODGE, x, footY - HERO_HEIGHT / 2, effectTime(), null,
+                            x - dashFacing * 24, footY - HERO_HEIGHT / 2, 0));
+                }
+            }
+            if (crossesHero && !shot.passingHero) {
                 if (immunity <= 0) {
                     hurtHero(shot.heroDamage, .45);
                     if (!downed() && shot.kind == EnemyShot.Kind.ICE) chillTicks = 78;
-                    effects.add(new Effect(EffectType.HIT, shot.x(), shot.y(), time));
                 }
             } else if (shot.crosses(CORE_X - 22, GROUND - 68, 44, 68)) {
                 coreHealth = Math.max(0, coreHealth - shot.coreDamage);
-                effects.add(new Effect(EffectType.CORE_HIT, CORE_X, shot.y(), time));
             } else if (!shot.expired()) continue;
             iterator.remove();
         }
@@ -960,7 +1031,7 @@ public final class Game {
         switch (cast) {
             case LASER -> {
                 int radius = boss.phase() == 3 ? 5 : 2;
-                effects.add(new Effect(EffectType.PRISM_BEAM, sx, sy, time, null, tx, ty, radius));
+                effects.add(new Effect(EffectType.PRISM_BEAM, sx, sy, effectTime(), null, tx, ty, radius));
                 var heroBox = new java.awt.geom.Rectangle2D.Double(x - HERO_WIDTH / 2 - radius, footY - HERO_HEIGHT - radius,
                         HERO_WIDTH + 2 * radius, HERO_HEIGHT + 2 * radius);
                 var coreBox = new java.awt.geom.Rectangle2D.Double(CORE_X - 22 - radius, GROUND - 68 - radius,
@@ -973,7 +1044,7 @@ public final class Game {
                 double center = shock ? sx : tx;
                 int radius = shock ? FinalBoss.SHOCK_RADIUS : FinalBoss.ZOOM_RADIUS;
                 effects.add(new Effect(shock ? EffectType.BLUE_WAVE : EffectType.ZOOM, center, GROUND,
-                        time, null, center, GROUND, radius));
+                        effectTime(), null, center, GROUND, radius));
                 bossDamage(Math.abs(x - center) <= radius + HERO_WIDTH / 2 && footY >= GROUND - (shock ? 18 : 50),
                         Math.abs(CORE_X - center) <= radius + 22, enemy, 9);
             }
@@ -983,7 +1054,7 @@ public final class Game {
                     popup.x = enemy.x + offset;
                     enemies.add(popup);
                 }
-                effects.add(new Effect(EffectType.SUMMON, sx, sy, time));
+                effects.add(new Effect(EffectType.SUMMON, sx, sy, effectTime()));
             }
             case ICE -> bossVolley(enemy, EnemyShot.Kind.ICE, cast);
             case CODE -> bossVolley(enemy, EnemyShot.Kind.CODE, cast);
@@ -1008,11 +1079,9 @@ public final class Game {
     private void bossDamage(boolean hitsHero, boolean hitsCore, Enemy enemy, int base) {
         if (hitsHero && !downed() && immunity <= 0) {
             hurtHero(enemy.damage(base), .55);
-            effects.add(new Effect(EffectType.HIT, x, footY - HERO_HEIGHT / 2, time));
         }
         if (hitsCore) {
             coreHealth = Math.max(0, coreHealth - enemy.damage(config.coreDamage()));
-            effects.add(new Effect(EffectType.CORE_HIT, CORE_X, GROUND - 30, time));
         }
     }
 
@@ -1030,10 +1099,10 @@ public final class Game {
                     mini.x = enemy.x + offset;
                     enemies.add(mini);
                 }
-                effects.add(new Effect(EffectType.SUMMON, enemy.x, GROUND - enemy.size / 2.0, time));
+                effects.add(new Effect(EffectType.SUMMON, enemy.x, GROUND - enemy.size / 2.0, effectTime()));
             }
             case SHOCK -> {
-                effects.add(new Effect(EffectType.SHOCK, enemy.x, GROUND, time));
+                effects.add(new Effect(EffectType.SHOCK, enemy.x, GROUND, effectTime()));
                 if (!downed() && Math.abs(x - enemy.x) <= SHOCK_RANGE && footY >= GROUND - 22 && immunity <= 0) {
                     knockback = x >= enemy.x ? 500 : -500;
                     hurtHero(enemy.damage(18), .8);
